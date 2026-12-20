@@ -7,7 +7,10 @@ button, input, select, textarea { font: inherit; }
 button { cursor: pointer; border: 0; border-radius: 8px; background: var(--ink); color: white; padding: 12px 18px; font-weight: 700; }
 button:hover { background: #2d5a53; }
 button:disabled { cursor: not-allowed; opacity: .55; }
-.icon { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; vertical-align: -.14em; }
+.icon { display: inline-block; width: 1rem; height: 1rem; max-width: 1rem; max-height: 1rem; min-width: 1rem; min-height: 1rem; flex: 0 0 1rem; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; vertical-align: -.14em; }
+.date-block .icon { width: 18px; height: 18px; max-width: 18px; max-height: 18px; min-width: 18px; min-height: 18px; flex-basis: 18px; justify-self: center; margin-bottom: 3px; }
+.weather .icon { width: 14px; height: 14px; max-width: 14px; max-height: 14px; min-width: 14px; min-height: 14px; flex-basis: 14px; }
+.category-heading .icon { width: 12px; height: 12px; max-width: 12px; max-height: 12px; min-width: 12px; min-height: 12px; flex-basis: 12px; }
 .icon-button { display: inline-flex; align-items: center; justify-content: center; }
 .offline-notice { padding: 12px 18px; background: #fff1d7; color: #614900; text-align: center; font-size: 13px; font-weight: 600; }
 .offline-notice[hidden] { display: none; }
@@ -51,6 +54,9 @@ h3 { font-size: 25px; margin: 2px 0; }
 .toast[hidden] { display: none; }
 .toast button { margin-left: auto; padding: 0 3px; background: transparent; color: inherit; font-size: 20px; }
 .trip-country-edit { margin-top: 20px; }
+.trip-actions { display: flex; align-items: start; justify-content: space-between; gap: 18px; }
+.trip-actions > div { flex: 1; min-width: 0; }
+.trip-actions > form { flex: 0 0 auto; }
 .destination-field .helper { margin: 6px 0 0; }
 .destination-results { position: absolute; z-index: 2; top: 100%; left: 0; right: 0; margin: 0; padding: 4px; max-height: 240px; overflow-y: auto; list-style: none; background: white; border: 1px solid #dce3da; border-radius: 7px; box-shadow: 0 5px 15px #193b3820; }
 .destination-results[hidden] { display: none; }
@@ -131,6 +137,8 @@ footer span { margin-left: 12px; color: #6d8b7b; font-weight: 700; }
   .home-grid { grid-template-columns: 1fr; }
   .panel, .day-card { padding: 19px; }
   .trip-heading { align-items: start; flex-direction: column; }
+  .trip-actions { align-items: stretch; flex-direction: column; }
+  .trip-actions > form, .trip-actions > form button { width: 100%; }
   .day-top { flex-wrap: wrap; gap: 13px; }
   .weather { margin-left: 71px; white-space: normal; }
   .timeline-item { grid-template-columns: 58px 12px minmax(0, 1fr); }

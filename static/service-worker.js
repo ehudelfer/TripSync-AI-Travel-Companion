@@ -1,4 +1,4 @@
-const SHELL_CACHE = "tripsync-shell-v6";
+const SHELL_CACHE = "tripsync-shell-v7";
 const PAGE_CACHE = "tripsync-pages-v1";
 const MAX_SNAPSHOTS = 20;
 const SHELL_ASSETS = [
@@ -103,7 +103,18 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== self.location.origin) return;
   if (SHELL_ASSETS.includes(url.pathname)) {
-    event.respondWith(caches.open(SHELL_CACHE).then(async (cache) => (await cache.match(url.pathname)) || fetch(request)));
+    event.respondWith((async () => {
+      const cache = await caches.open(SHELL_CACHE);
+      try {
+        const response = await fetch(request);
+        if (response.ok) await cache.put(url.pathname, response.clone());
+        return response;
+      } catch (error) {
+        const saved = await cache.match(url.pathname);
+        if (saved) return saved;
+        throw error;
+      }
+    })());
   } else if (isPage(url.pathname)) {
     event.respondWith(networkFirst(request));
   }

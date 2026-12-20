@@ -9,15 +9,17 @@ from sqlalchemy.orm import sessionmaker
 
 import agents
 import main
+from agents import weather_demo_mode
 from agents.destination_agent import DestinationAgent
 from agents.enrichment_agent import _nominatim_cache, enrich_venue
 from agents.weather_agent import WeatherAgent
-from database import Activity, Base, Trip, initialize_database
+from database import Activity, Base, DayPlan, Trip, initialize_database
 
 
 @pytest.fixture
 def application(tmp_path, monkeypatch):
     monkeypatch.setenv("DEMO_MODE", "true")
+    monkeypatch.setenv("WEATHER_MODE", "demo")
     engine = create_engine(
         "sqlite:///" + (tmp_path / "agents.db").as_posix(),
         connect_args={"check_same_thread": False},
@@ -66,12 +68,38 @@ def test_demo_refresh_and_manual_data_are_safe(application):
     response = client.post(f"{url}/refresh-agents", follow_redirects=False)
     assert response.status_code == 303
     html = client.get(url).text
-    assert "Refresh AI Agents" in html
+    assert "Sync live weather &amp; trip data" in html
     assert "illustrative, not real contact details" in html
     assert "tel:+12025550100" not in html
     assert "Verified Address" in html
     with sessions() as session:
         assert session.get(Activity, activity_id).enriched_address == original_demo_address
+
+
+def test_weather_defaults_to_live_independently_of_demo_enrichment(monkeypatch):
+    monkeypatch.setenv("DEMO_MODE", "true")
+    monkeypatch.delenv("WEATHER_MODE", raising=False)
+    assert agents.demo_mode() is True
+    assert weather_demo_mode() is False
+    monkeypatch.setenv("WEATHER_MODE", "demo")
+    assert weather_demo_mode() is True
+
+
+def test_weather_country_is_inferred_for_legacy_single_country_day():
+    day = DayPlan(
+        date=date(2026, 12, 21),
+        city="Tel Aviv",
+        country="",
+        cities_json='[{"name": "Tel Aviv", "country": "ISRAEL"}]',
+    )
+    assert agents._day_country(day, ["ISRAEL"], [{
+        "name": "Tel Aviv", "country": "ISRAEL",
+    }]) == "ISRAEL"
+
+    day.cities_json = "[]"
+    assert agents._day_country(day, ["ISRAEL"], [{
+        "name": "Tel Aviv", "country": "ISRAEL",
+    }]) == "ISRAEL"
 
 
 def test_demo_values_are_not_navigation_or_phone_links(application):
@@ -384,6 +412,7 @@ def test_item_types_enrich_without_overwriting_manual_fields(application):
 def test_live_multi_country_refresh_uses_each_day_location(application, monkeypatch):
     client, sessions = application
     monkeypatch.setenv("DEMO_MODE", "false")
+    monkeypatch.setenv("WEATHER_MODE", "live")
     queries = []
     real_client = httpx.Client
 
@@ -429,6 +458,7 @@ def test_live_multi_country_refresh_uses_each_day_location(application, monkeypa
 def test_background_rate_limits_complete_with_safe_fallback(application, monkeypatch):
     client, sessions = application
     monkeypatch.setenv("DEMO_MODE", "false")
+    monkeypatch.setenv("WEATHER_MODE", "live")
     monkeypatch.setenv("NOMINATIM_URL", "https://nominatim.openstreetmap.org")
     monkeypatch.setattr("agents.enrichment_agent._last_nominatim_request", 0.0)
     _nominatim_cache.clear()
@@ -444,7 +474,7 @@ def test_background_rate_limits_complete_with_safe_fallback(application, monkeyp
     assert response.status_code == 303
     with sessions() as session:
         trip = session.scalar(select(Trip))
-        assert "offline demo fallback" in trip.agent_status
+        assert "offline fallback" in trip.agent_status
         for day in trip.days:
             assert day.weather_summary.startswith("Offline demo")
             assert day.destination_brief.startswith("Offline demo")

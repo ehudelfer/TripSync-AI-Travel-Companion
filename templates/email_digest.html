@@ -6,6 +6,7 @@
     <p style="color:#53766c">TRIPSYNC · NIGHT-BEFORE BRIEFING</p>
     <h1>{{ trip.title }}</h1>
     <h2>{{ digest_date.strftime('%A, %d %B %Y') }}</h2>
+    {% if day and day.theme %}<h2>{{ day.theme }}</h2>{% endif %}
     <p>{{ (day.city if day else trip.destination) or '—' }}{% if day and day.cities_json and day.cities_json != '[]' %} · multi-city day{% endif %}{% if day and day.country %} · {{ day.country }}{% endif %} · {{ trip.timezone }}</p>
     <p><strong>Weather:</strong> {{ day.weather_summary or 'Unavailable' if day else 'Unavailable' }}<br>
       <strong>Packing:</strong> {{ day.packing_tip or 'Check the forecast before travel.' if day else 'Check the forecast before travel.' }}</p>

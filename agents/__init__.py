@@ -1,5 +1,6 @@
 import logging
 import os
+import json
 from pathlib import Path
 
 import httpx
@@ -24,6 +25,14 @@ def demo_mode() -> bool:
     return value == "true"
 
 
+def weather_demo_mode() -> bool:
+    load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+    value = os.getenv("WEATHER_MODE", "live").strip().lower()
+    if value not in ("live", "demo"):
+        raise ValueError("WEATHER_MODE must be live or demo")
+    return value == "demo"
+
+
 def refresh_trip(session_factory: sessionmaker, trip_id: int, generation: int):
     try:
         _refresh_trip(session_factory, trip_id, generation)
@@ -42,12 +51,23 @@ def refresh_trip(session_factory: sessionmaker, trip_id: int, generation: int):
 
 def _refresh_trip(session_factory: sessionmaker, trip_id: int, generation: int):
     demo = demo_mode()
+    weather_demo = weather_demo_mode()
     with session_factory() as session:
         trip = session.get(Trip, trip_id)
         if trip is None or trip.agent_generation != generation:
             return
+        try:
+            trip_countries = json.loads(trip.countries_json or "[]")
+            trip_cities = json.loads(trip.cities_json or "[]")
+        except (TypeError, json.JSONDecodeError):
+            trip_countries, trip_cities = [], []
         days = [
-            (day.id, day.city, day.country, day.date)
+            (
+                day.id,
+                day.city,
+                _day_country(day, trip_countries, trip_cities),
+                day.date,
+            )
             for day in session.scalars(select(DayPlan).where(DayPlan.trip_id == trip_id))
         ]
         venues = [
@@ -68,7 +88,7 @@ def _refresh_trip(session_factory: sessionmaker, trip_id: int, generation: int):
         ]
     day_results, venue_results = [], []
     with httpx.Client(timeout=5.0, headers={"User-Agent": USER_AGENT}) as client:
-        weather = WeatherAgent(client, demo)
+        weather = WeatherAgent(client, weather_demo)
         destination = DestinationAgent(client, demo)
         for day_id, city, country, day_date in days:
             day_results.append((day_id, weather.forecast(city, country, day_date), destination.briefing(city, country)))
@@ -99,11 +119,49 @@ def _refresh_trip(session_factory: sessionmaker, trip_id: int, generation: int):
                     enrichment_confidence=result.confidence,
                 )
             )
-        status = "Complete (demo data)" if demo else (
-            "Complete with offline demo fallback; verify details." if fallback else "Complete (live data)"
-        )
+        if demo and weather_demo:
+            status = "Complete (demo data)"
+        elif fallback:
+            status = "Live sync completed with offline fallback; verify details."
+        elif demo:
+            status = "Live weather synced; venue and destination demo data retained."
+        else:
+            status = "Complete (live data)"
         session.execute(
             update(Trip).where(Trip.id == trip_id, Trip.agent_generation == generation)
             .values(agent_status=status)
         )
         session.commit()
+
+
+def _day_country(day: DayPlan, trip_countries: list, trip_cities: list) -> str:
+    if day.country.strip():
+        return day.country
+    try:
+        day_cities = json.loads(day.cities_json or "[]")
+    except (TypeError, json.JSONDecodeError):
+        day_cities = []
+    day_countries = {
+        city.get("country", "").strip().upper()
+        for city in day_cities if isinstance(city, dict) and city.get("country")
+    }
+    if len(day_countries) == 1:
+        return next(iter(day_countries))
+    city_names = {
+        str(city.get("name", "")).strip().casefold()
+        for city in day_cities if isinstance(city, dict)
+    }
+    matched = {
+        city.get("country", "").strip().upper()
+        for city in trip_cities
+        if isinstance(city, dict)
+        and str(city.get("name", "")).strip().casefold() in city_names
+        and city.get("country")
+    }
+    if len(matched) == 1:
+        return next(iter(matched))
+    normalized_trip_countries = [
+        country.strip().upper() for country in trip_countries
+        if isinstance(country, str) and country.strip()
+    ]
+    return normalized_trip_countries[0] if len(normalized_trip_countries) == 1 else ""

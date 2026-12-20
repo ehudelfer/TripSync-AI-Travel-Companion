@@ -17,7 +17,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -26,6 +26,7 @@ from database import (
     Country,
     CountryTimezone,
     DayPlan,
+    DigestDispatch,
     Expense,
     SessionLocal,
     Trip,
@@ -453,7 +454,8 @@ def itinerary_api(trip_id: int, response: Response, db: Session = Depends(get_db
         days.append({
             "id": day.id, "date": day.date, "city": day.city,
             "cities": parse_day_cities(day), "country": day.country,
-            "theme": day.theme, "weather_summary": day.weather_summary, "packing_tip": day.packing_tip,
+            "name": day.theme, "theme": day.theme,
+            "weather_summary": day.weather_summary, "packing_tip": day.packing_tip,
             "destination_brief": day.destination_brief, "activities": activities,
         })
     return {
@@ -627,6 +629,15 @@ def export_trip_calendar(trip_id: int, db: Session = Depends(get_db)):
             "Cache-Control": "no-store",
         },
     )
+
+
+@app.post("/trips/{trip_id}/delete")
+def delete_trip(trip_id: int, db: Session = Depends(get_db)):
+    trip = trip_or_404(db, trip_id)
+    db.execute(delete(DigestDispatch).where(DigestDispatch.trip_id == trip_id))
+    db.delete(trip)
+    db.commit()
+    return RedirectResponse(url="/", status_code=303)
 
 
 @app.post("/trips")

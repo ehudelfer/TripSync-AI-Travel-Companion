@@ -26,7 +26,7 @@ Trip planning, background enrichment, SMTP briefings, calendar export, and insta
 
 ## Autonomous background agents
 
-TripSync refreshes the first three agents after a trip or activity is created or edited, when a day is edited, or when **Refresh AI Agents** is pressed. Results appear after reloading once the status reports completion. Packing tips use deterministic rules; destination briefings use source text rather than an LLM. External information and advice are suggestions, not guaranteed facts.
+TripSync refreshes the first three agents after a trip or activity is created or edited, when a day is edited, or when **Sync live weather & trip data** is pressed. Live Open-Meteo forecasts synchronize for dates within the 16-day forecast window. Results appear after reloading once the status reports completion. Packing tips use deterministic rules; destination briefings use source text rather than an LLM. External information and advice are suggestions, not guaranteed facts.
 
 | Agent | Responsibility |
 | --- | --- |
@@ -153,7 +153,7 @@ python -m pip install -r requirements.txt
 
 ### 3. Configure integrations
 
-No configuration is required: `DEMO_MODE=true` is the default. Demo forecasts, destination tips, addresses, and phone numbers are deterministic illustrations, not real travel information. Demo phone numbers and generated addresses are not used for contact or navigation links.
+`DEMO_MODE=true` keeps destination and venue enrichment deterministic for offline development, while `WEATHER_MODE=live` is the default for real Open-Meteo forecasts. Weather can be forced to deterministic demo values with `WEATHER_MODE=demo`. Demo venue addresses and phone numbers are illustrations and are not used for contact or navigation links.
 
 Optionally copy the example file for future configuration:
 
@@ -167,11 +167,11 @@ On Windows PowerShell, use:
 Copy-Item .env.example .env
 ```
 
-Set `DEMO_MODE=false` for live lookups. The app loads `.env` without overriding existing environment variables. Live mode sends venue names, cities, and countries to Nominatim/OpenStreetMap, cities and countries to Open-Meteo, and city names to Wikipedia. Do not enter private information in these fields. Optional `LLM_API_KEY` enables OpenAI extraction from public OpenStreetMap check-in tags; `LLM_MODEL` selects the model. The raw tag is sent to OpenAI, and extraction is accepted only when present verbatim in the tag. Keep credentials out of version control.
+Set `DEMO_MODE=false` for live venue and destination lookups. `WEATHER_MODE=live` independently controls Open-Meteo synchronization. The app loads `.env` without overriding existing environment variables. Live mode sends venue names, cities, and countries to Nominatim/OpenStreetMap, cities and countries to Open-Meteo, and city names to Wikipedia. Do not enter private information in these fields. Optional `LLM_API_KEY` enables OpenAI extraction from public OpenStreetMap check-in tags; `LLM_MODEL` selects the model. The raw tag is sent to OpenAI, and extraction is accepted only when present verbatim in the tag. Keep credentials out of version control.
 
 OpenStreetMap data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright); Wikipedia extracts are attributed in the interface. Live forecasts cover up to 16 days; other dates are marked unavailable. When a provider is unreachable, clearly labeled offline demo data is used; verify all details independently. User-entered contact and address fields are never overwritten.
 
-The public [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/) limits use to one request per second and requires caching and identification. TripSync uses an in-memory cache and rate limiter in **one process only**; do not run multiple workers or instances against the public service. Avoid bulk use, and configure `NOMINATIM_URL` for an appropriate self-hosted or authorized service if necessary. Cache is lost on restart. FastAPI background tasks are not durable: a server restart can interrupt them; press **Refresh AI Agents** to retry.
+The public [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/) limits use to one request per second and requires caching and identification. TripSync uses an in-memory cache and rate limiter in **one process only**; do not run multiple workers or instances against the public service. Avoid bulk use, and configure `NOMINATIM_URL` for an appropriate self-hosted or authorized service if necessary. Cache is lost on restart. FastAPI background tasks are not durable: a server restart can interrupt them; press **Sync live weather & trip data** to retry.
 
 For email delivery, set `DEMO_MODE=false`, `SMTP_HOST`, `SMTP_USER` (an email address used as the sender and login), and `SMTP_PASS`. `SMTP_PORT` defaults to 587 with STARTTLS; port 465 uses implicit TLS. Other ports also require STARTTLS. In demo mode or with incomplete SMTP settings, a digest is saved as `last_digest_preview.html` rather than sent. The preview and exported calendars can contain private contacts and booking details; keep them private. The preview is ignored by Git. `GOOGLE_CALENDAR_CREDENTIALS` is a placeholder for future API integration.
 

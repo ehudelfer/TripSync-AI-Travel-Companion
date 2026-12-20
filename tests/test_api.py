@@ -1,4 +1,5 @@
 import json
+from datetime import date
 from decimal import Decimal
 
 import httpx
@@ -9,7 +10,17 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from database import Activity, Base, Country, CountryTimezone, DayPlan, Expense, Trip, initialize_database
+from database import (
+    Activity,
+    Base,
+    Country,
+    CountryTimezone,
+    DayPlan,
+    DigestDispatch,
+    Expense,
+    Trip,
+    initialize_database,
+)
 from main import app, get_db
 from travel_links import directions_url
 
@@ -66,6 +77,38 @@ def test_sample_trip_and_activity_crud(client):
     assert "Coffee stop" in browser.get(trip_url).text
     assert browser.post(f"{base}/{activity_id}/delete").status_code == 200
     assert "Coffee stop" not in browser.get(trip_url).text
+
+
+def test_delete_trip_cascades_related_data_and_redirects_home(client):
+    browser, sessions = client
+    trip_url = browser.post("/trips/sample", follow_redirects=False).headers["location"]
+    trip_id = int(trip_url.rsplit("/", 1)[-1])
+    page = browser.get(trip_url)
+    assert f'action="{trip_url}/delete"' in page.text
+    assert "Delete this trip and all of its days, activities, and expenses?" in page.text
+    with sessions() as db:
+        db.add(DigestDispatch(
+            trip_id=trip_id,
+            digest_date=date(2027, 5, 14),
+            status="claimed",
+        ))
+        db.commit()
+
+    response = browser.post(f"{trip_url}/delete", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+    assert browser.get(trip_url).status_code == 404
+    assert browser.get(f"/api/trips/{trip_id}/itinerary").status_code == 404
+    assert "Rome to Zurich" not in browser.get("/").text
+    with sessions() as db:
+        assert db.get(Trip, trip_id) is None
+        assert db.scalars(select(DayPlan)).all() == []
+        assert db.scalars(select(Activity)).all() == []
+        assert db.scalars(select(Expense)).all() == []
+        assert db.scalars(select(DigestDispatch)).all() == []
+
+    assert browser.post(f"{trip_url}/delete", follow_redirects=False).status_code == 404
+    assert browser.get(f"{trip_url}/delete").status_code == 405
 
 
 def test_itinerary_api_and_calendar_export(client):
@@ -241,8 +284,16 @@ def test_day_supports_ordered_multiple_cities_and_item_city_tags(client):
         day = db.get(DayPlan, day_id)
         assert [city["name"] for city in json.loads(day.cities_json)] == ["Tokyo", "Osaka"]
         assert day.city == "Tokyo"
+    assert browser.post(f"{trip_url}/days/{day_id}/edit", data={
+        "theme": "Capital to port day",
+        "cities": [json.dumps(trip_cities[0]), json.dumps(trip_cities[1])],
+        "country": "JAPAN",
+    }).status_code == 200
     page = browser.get(trip_url).text
-    assert "Tokyo → Osaka" in page and "2-city route" in page
+    assert "<h3>Capital to port day</h3>" in page
+    assert "Tokyo → Osaka · 2 cities" in page
+    itinerary = browser.get(f"/api/trips/{trip_url.rsplit('/', 1)[-1]}/itinerary").json()
+    assert itinerary["days"][0]["name"] == "Capital to port day"
 
     assert browser.post(f"{trip_url}/days/{day_id}/items", data={
         "title": "Shinkansen", "item_type": "transit", "city_tag": "Osaka",

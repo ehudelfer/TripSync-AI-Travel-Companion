@@ -1,4 +1,4 @@
-{% macro icon(name) %}<svg class="icon icon-{{ name }}" viewBox="0 0 24 24" aria-hidden="true"><path d="{% if name == 'calendar' %}M7 2v3M17 2v3M3 9h18M5 4h14a2 2 0 0 1 2 2v14H3V6a2 2 0 0 1 2-2z{% elif name == 'route' %}M6 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM9 16h4a5 5 0 0 0 5-5{% elif name == 'money' %}M12 2v20M17 6.5c0-2-2-3-5-3s-5 1.2-5 3 2 2.7 5 3.5 5 1.7 5 4-2 3.5-5 3.5-5-1.2-5-3{% elif name == 'weather' %}M7 18a4 4 0 1 1 1-7.9A5.5 5.5 0 0 1 19 12a3 3 0 0 1 0 6H7z{% elif name == 'edit' %}M4 20l4-1 11-11-3-3L5 16l-1 4zM14 7l3 3{% elif name == 'delete' %}M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13{% elif name == 'up' %}M12 20V5M7 10l5-5 5 5{% elif name == 'down' %}M12 4v15M7 14l5 5 5-5{% elif name == 'navigation' %}M3 11l18-8-8 18-2-8-8-2z{% elif name == 'accommodation' %}M3 20V8l9-5 9 5v12M7 20v-7h10v7M8 9h.01M12 9h.01M16 9h.01{% elif name == 'dining' %}M6 3v8M3 3v5a3 3 0 0 0 6 0V3M6 11v10M15 3v18M15 3c4 2 4 7 0 9{% elif name == 'transit' %}M5 3h14v14H5zM7 20l2-3M17 20l-2-3M8 8h8M8 13h.01M16 13h.01{% elif name == 'shopping' %}M5 8h14l-1 12H6L5 8zM9 9V6a3 3 0 0 1 6 0v3{% elif name == 'ticket' %}M4 7h16v10H4zM8 7v2M8 11v2M8 15v2M16 10l-3 4{% elif name == 'destination' %}M12 21s7-6 7-13a7 7 0 1 0-14 0c0 7 7 13 7 13zM12 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z{% elif name == 'activity' %}M4 17c3-8 7 1 10-7s5-4 6-6M4 20h16{% else %}M12 3l3 6 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1 3-6z{% endif %}"/></svg>{% endmacro %}
+{% macro icon(name) %}<svg class="icon icon-{{ name }}" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="{% if name == 'calendar' %}M7 2v3M17 2v3M3 9h18M5 4h14a2 2 0 0 1 2 2v14H3V6a2 2 0 0 1 2-2z{% elif name == 'route' %}M6 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM9 16h4a5 5 0 0 0 5-5{% elif name == 'money' %}M12 2v20M17 6.5c0-2-2-3-5-3s-5 1.2-5 3 2 2.7 5 3.5 5 1.7 5 4-2 3.5-5 3.5-5-1.2-5-3{% elif name == 'weather' %}M7 18a4 4 0 1 1 1-7.9A5.5 5.5 0 0 1 19 12a3 3 0 0 1 0 6H7z{% elif name == 'edit' %}M4 20l4-1 11-11-3-3L5 16l-1 4zM14 7l3 3{% elif name == 'delete' %}M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13{% elif name == 'up' %}M12 20V5M7 10l5-5 5 5{% elif name == 'down' %}M12 4v15M7 14l5 5 5-5{% elif name == 'navigation' %}M3 11l18-8-8 18-2-8-8-2z{% elif name == 'accommodation' %}M3 20V8l9-5 9 5v12M7 20v-7h10v7M8 9h.01M12 9h.01M16 9h.01{% elif name == 'dining' %}M6 3v8M3 3v5a3 3 0 0 0 6 0V3M6 11v10M15 3v18M15 3c4 2 4 7 0 9{% elif name == 'transit' %}M5 3h14v14H5zM7 20l2-3M17 20l-2-3M8 8h8M8 13h.01M16 13h.01{% elif name == 'shopping' %}M5 8h14l-1 12H6L5 8zM9 9V6a3 3 0 0 1 6 0v3{% elif name == 'ticket' %}M4 7h16v10H4zM8 7v2M8 11v2M8 15v2M16 10l-3 4{% elif name == 'destination' %}M12 21s7-6 7-13a7 7 0 1 0-14 0c0 7 7 13 7 13zM12 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z{% elif name == 'activity' %}M4 17c3-8 7 1 10-7s5-4 6-6M4 20h16{% else %}M12 3l3 6 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1 3-6z{% endif %}"/></svg>{% endmacro %}
 
 {% macro day_city_picker(day, selected, available) %}
 <div class="chip-picker" data-day-city-picker data-selected="{{ selected|tojson|forceescape }}" data-available="{{ available|tojson|forceescape }}">
@@ -135,12 +135,17 @@
     <div><p class="eyebrow">YOUR ITINERARY · {{ trip.timezone }}</p><h1>{{ trip.title }}</h1><p>{{ trip.destination }} <span class="separator">/</span> {{ trip.start_date.strftime('%d %b %Y') }} – {{ trip.end_date.strftime('%d %b %Y') }}</p>{% if trip_countries %}<p>{{ trip_countries|join(' · ') }}</p>{% else %}<p>Countries not yet specified.</p>{% endif %}{% if trip_timezones %}<p class="helper">Applicable IANA zones: {{ trip_timezones|join(' · ') }}</p>{% endif %}</div>
     <div class="traveler-count">{{ participants|length }} traveler{{ '' if participants|length == 1 else 's' }}</div>
   </section>
-  <section class="panel">
-    <p><a href="/trips/{{ trip.id }}/export.ics">Download calendar (.ics)</a></p>
-    <form action="/trips/{{ trip.id }}/refresh-agents" method="post">
-      <button type="submit">Refresh AI Agents</button>
+  <section class="panel trip-actions">
+    <div>
+      <p><a href="/trips/{{ trip.id }}/export.ics">Download calendar (.ics)</a></p>
+      <form action="/trips/{{ trip.id }}/refresh-agents" method="post">
+        <button type="submit">Sync live weather &amp; trip data</button>
+      </form>
+      <p class="helper" role="status" data-agent-status="/trips/{{ trip.id }}/agent-status">Sync status: {{ trip.agent_status }}{% if trip.agent_status == 'Refreshing' %} — reload the page to see results.{% endif %}</p>
+    </div>
+    <form action="/trips/{{ trip.id }}/delete" method="post" data-confirm="Delete this trip and all of its days, activities, and expenses? This cannot be undone.">
+      <button class="danger" type="submit" aria-label="Delete trip {{ trip.title }}">{{ icon('delete') }} Delete trip</button>
     </form>
-    <p class="helper" role="status" data-agent-status="/trips/{{ trip.id }}/agent-status">Agent status: {{ trip.agent_status }}{% if trip.agent_status == 'Refreshing' %} — reload the page to see results.{% endif %}</p>
   </section>
   <details class="panel trip-country-edit"><summary>Edit trip countries</summary>
     <p class="helper">Removing a country also removes its selected trip cities. Reassign any affected days before removing the country.</p>
@@ -155,7 +160,7 @@
     <article class="day-card">
       <div class="day-top">
         <div class="date-block">{{ icon('calendar') }}<span>DAY {{ loop.index }}</span><strong>{{ day.date.strftime('%d') }}</strong><span>{{ day.date.strftime('%b %Y')|upper }}</span></div>
-        <div class="day-heading"><span class="weekday">{{ day.date.strftime('%A') }} · {{ day.country or '—' }}</span><h3>{{ day_city_lists[day.id]|map(attribute='name')|join(' → ') or 'Add a city' }}</h3>{% if day_city_lists[day.id]|length > 1 %}<p class="route-indicator">{{ icon('route') }} {{ day_city_lists[day.id]|length }}-city route</p>{% endif %}</div>
+        <div class="day-heading"><span class="weekday">{{ day.date.strftime('%A') }} · {{ day.country or '—' }}</span><h3>{{ day.theme or day_city_lists[day.id]|map(attribute='name')|join(' → ') or 'Add a city' }}</h3>{% if day.theme and day_city_lists[day.id] %}<p class="route-indicator">{{ icon('route') }} {{ day_city_lists[day.id]|map(attribute='name')|join(' → ') }}{% if day_city_lists[day.id]|length > 1 %} · {{ day_city_lists[day.id]|length }} cities{% endif %}</p>{% elif day_city_lists[day.id]|length > 1 %}<p class="route-indicator">{{ icon('route') }} {{ day_city_lists[day.id]|length }}-city route</p>{% endif %}</div>
         <span class="weather">{{ icon('weather') }} {{ day.weather_summary or '—' }}</span>
       </div>
       <div class="timeline">
@@ -191,7 +196,7 @@
           {% else %}<p class="muted empty-state">No {{ item_type }} items yet. Use + Add to plan one.</p>{% endfor %}
           {% endfor %}
           <details class="nested add-item-panel" data-add-item-panel="{{ day.id }}"><summary>Add itinerary item</summary><form action="/trips/{{ trip.id }}/days/{{ day.id }}/items" method="post" class="stack" data-item-form>{{ activity_fields(day) }}<div class="form-errors" role="alert"></div><button type="submit">Add item</button></form></details>
-          <details class="nested"><summary>Edit day</summary><form action="/trips/{{ trip.id }}/days/{{ day.id }}/edit" method="post" class="stack">{{ day_city_picker(day, day_city_lists[day.id], trip_cities) }}{% if trip_countries %}<label>Primary country <select name="country"><option value="" {% if not day.country %}selected{% endif %}>Optional</option>{% for name in trip_countries %}<option value="{{ name }}" {% if day.country == name %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>{% else %}<p class="helper">Add trip countries to assign one to this day.</p>{% endif %}<label>Theme <input name="theme" maxlength="200" value="{{ day.theme }}"></label><button type="submit">Save day</button></form></details>
+          <details class="nested"><summary>Edit day</summary><form action="/trips/{{ trip.id }}/days/{{ day.id }}/edit" method="post" class="stack"><label>Day name <span class="optional-label">Optional</span><input name="theme" maxlength="200" value="{{ day.theme }}" placeholder="e.g. Beach day or Arrival in Tel Aviv"></label>{{ day_city_picker(day, day_city_lists[day.id], trip_cities) }}{% if trip_countries %}<label>Primary country <select name="country"><option value="" {% if not day.country %}selected{% endif %}>Optional</option>{% for name in trip_countries %}<option value="{{ name }}" {% if day.country == name %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>{% else %}<p class="helper">Add trip countries to assign one to this day.</p>{% endif %}<button type="submit">Save day</button></form></details>
         </div></details>
         <details><summary>Navigate &amp; Explore</summary><div class="drawer-content">
           {% if day.destination_brief %}<div><strong>Know Before You Go</strong>{% for line in day.destination_brief.split('\n') %}<p>{{ line }}</p>{% endfor %}{% if day.brief_source_url %}<p><a href="{{ day.brief_source_url }}" target="_blank" rel="noopener noreferrer">Source: Wikipedia ↗</a></p>{% endif %}</div>{% endif %}

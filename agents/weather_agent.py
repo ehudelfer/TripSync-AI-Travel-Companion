@@ -104,11 +104,16 @@ class WeatherAgent:
             },
         )
         response.raise_for_status()
-        daily = response.json()["daily"]
+        payload = response.json()
+        daily = payload["daily"]
         keys = ("temperature_2m_min", "temperature_2m_max", "precipitation_probability_max", "wind_speed_10m_max")
         result = {}
         for index, day in enumerate(daily["time"]):
             values = [daily[key][index] for key in keys]
             if all(isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) for value in values) and 0 <= values[2] <= 100 and values[3] >= 0:
                 result[day] = tuple(values)
+        logger.info(
+            "Synchronized %s forecast days for %s, %s from Open-Meteo",
+            len(result), city, country,
+        )
         return result
