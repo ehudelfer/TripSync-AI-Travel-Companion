@@ -1,0 +1,59 @@
+{
+  "title": "Rome to Zurich",
+  "destination": "Rome, Italy & Zurich, Switzerland",
+  "countries": ["ITALY", "SWITZERLAND"],
+  "start_date": "2027-05-14",
+  "end_date": "2027-05-16",
+  "timezone": "Europe/Rome",
+  "participants": ["alex@example.com", "sam@example.com"],
+  "days": [
+    {
+      "date": "2027-05-14",
+      "city": "Rome",
+      "country": "ITALY",
+      "theme": "Arrival & ancient streets",
+      "weather_summary": "Demo: mild and sunny",
+      "packing_tip": "Bring comfortable shoes and a light layer.",
+      "destination_brief": "Rome's historic center is best explored on foot; carry water for the public fountains.",
+      "activities": [
+        {"time": "10:00", "title": "Train from Fiumicino airport", "category": "Transportation", "location": "Fiumicino Aeroporto station", "address": "Via Generale Felice Santini, 00054 Fiumicino RM, Italy", "notes": "Take the Leonardo Express to Roma Termini."},
+        {"time": "12:00", "title": "Drop bags at the hotel", "category": "Accommodation", "location": "Hotel Artemide", "address": "Via Nazionale 22, 00184 Roma RM, Italy", "phone": "+39 06 4899 1199", "confirmation_code": "DEMO-ROME-01", "notes": "Sample booking; check-in details are illustrative."},
+        {"time": "15:00", "title": "Explore the Colosseum", "category": "Activity", "location": "Colosseum", "address": "Piazza del Colosseo, 1, 00184 Roma RM, Italy", "notes": "Allow time for security."}
+      ]
+    },
+    {
+      "date": "2027-05-15",
+      "city": "Rome",
+      "country": "ITALY",
+      "theme": "Art & neighborhood strolls",
+      "weather_summary": "Demo: partly cloudy",
+      "packing_tip": "Carry a reusable water bottle.",
+      "destination_brief": "Many churches request modest dress; check opening hours before visiting.",
+      "activities": [
+        {"time": "09:30", "title": "Visit the Pantheon", "category": "Activity", "location": "Pantheon", "address": "Piazza della Rotonda, 00186 Roma RM, Italy"},
+        {"time": "13:00", "title": "Lunch in Trastevere", "category": "Activity", "location": "Piazza di Santa Maria in Trastevere", "address": "Piazza di Santa Maria in Trastevere, 00153 Roma RM, Italy", "notes": "Choose a neighborhood trattoria."},
+        {"time": "18:00", "title": "Confirm Zurich train", "category": "Admin", "notes": "Check platform information and connections before departure."}
+      ]
+    },
+    {
+      "date": "2027-05-16",
+      "city": "Zurich",
+      "country": "SWITZERLAND",
+      "theme": "Old town & lake views",
+      "weather_summary": "Demo: breezy",
+      "packing_tip": "Pack a light jacket for the evening.",
+      "destination_brief": "Zurich's old town and lakeside are walkable; Swiss francs are the local currency.",
+      "activities": [
+        {"time": "07:00", "title": "Train to Zurich via Milan", "category": "Transportation", "location": "Roma Termini", "address": "Via Giovanni Giolitti, 40, 00185 Roma RM, Italy", "confirmation_code": "DEMO-TRAIN-02", "notes": "Illustrative itinerary; confirm connections and arrival time."},
+        {"time": "16:00", "title": "Check in at the hotel", "category": "Accommodation", "location": "Hotel Schweizerhof Zürich", "address": "Bahnhofplatz 7, 8001 Zürich, Switzerland", "notes": "Sample booking; confirm check-in with the hotel."},
+        {"time": "18:00", "title": "Walk along Lake Zurich", "category": "Activity", "location": "Zürich Bürkliplatz", "address": "Bürkliplatz, 8001 Zürich, Switzerland"}
+      ]
+    }
+  ],
+  "expenses": [
+    {"day_date": "2027-05-14", "title": "Airport train", "amount": "28.00", "currency": "EUR", "category": "Transportation", "paid_by": "Alex"},
+    {"day_date": "2027-05-14", "title": "Hotel deposit", "amount": "120.00", "currency": "EUR", "category": "Accommodation", "paid_by": "Sam"},
+    {"day_date": "2027-05-15", "title": "Lunch", "amount": "42.50", "currency": "EUR", "category": "Food", "paid_by": "Alex"},
+    {"day_date": "2027-05-16", "title": "Museum tickets", "amount": "36.00", "currency": "CHF", "category": "Leisure", "paid_by": "Sam"}
+  ]
+}

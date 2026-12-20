@@ -1,0 +1,233 @@
+{% macro icon(name) %}<svg class="icon icon-{{ name }}" viewBox="0 0 24 24" aria-hidden="true"><path d="{% if name == 'calendar' %}M7 2v3M17 2v3M3 9h18M5 4h14a2 2 0 0 1 2 2v14H3V6a2 2 0 0 1 2-2z{% elif name == 'route' %}M6 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM9 16h4a5 5 0 0 0 5-5{% elif name == 'money' %}M12 2v20M17 6.5c0-2-2-3-5-3s-5 1.2-5 3 2 2.7 5 3.5 5 1.7 5 4-2 3.5-5 3.5-5-1.2-5-3{% elif name == 'weather' %}M7 18a4 4 0 1 1 1-7.9A5.5 5.5 0 0 1 19 12a3 3 0 0 1 0 6H7z{% elif name == 'edit' %}M4 20l4-1 11-11-3-3L5 16l-1 4zM14 7l3 3{% elif name == 'delete' %}M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13{% elif name == 'up' %}M12 20V5M7 10l5-5 5 5{% elif name == 'down' %}M12 4v15M7 14l5 5 5-5{% elif name == 'navigation' %}M3 11l18-8-8 18-2-8-8-2z{% elif name == 'accommodation' %}M3 20V8l9-5 9 5v12M7 20v-7h10v7M8 9h.01M12 9h.01M16 9h.01{% elif name == 'dining' %}M6 3v8M3 3v5a3 3 0 0 0 6 0V3M6 11v10M15 3v18M15 3c4 2 4 7 0 9{% elif name == 'transit' %}M5 3h14v14H5zM7 20l2-3M17 20l-2-3M8 8h8M8 13h.01M16 13h.01{% elif name == 'shopping' %}M5 8h14l-1 12H6L5 8zM9 9V6a3 3 0 0 1 6 0v3{% elif name == 'ticket' %}M4 7h16v10H4zM8 7v2M8 11v2M8 15v2M16 10l-3 4{% elif name == 'destination' %}M12 21s7-6 7-13a7 7 0 1 0-14 0c0 7 7 13 7 13zM12 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z{% elif name == 'activity' %}M4 17c3-8 7 1 10-7s5-4 6-6M4 20h16{% else %}M12 3l3 6 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1 3-6z{% endif %}"/></svg>{% endmacro %}
+
+{% macro day_city_picker(day, selected, available) %}
+<div class="chip-picker" data-day-city-picker data-selected="{{ selected|tojson|forceescape }}" data-available="{{ available|tojson|forceescape }}">
+  <label for="day-city-search-{{ day.id }}">Cities for this day</label>
+  <input id="day-city-search-{{ day.id }}" type="text" autocomplete="off" placeholder="Search this trip's cities" role="combobox" aria-autocomplete="list" aria-expanded="false">
+  <ul class="destination-results" role="listbox" hidden></ul>
+  <div class="selection-tags" aria-label="Selected cities for day"></div>
+  <p class="helper" role="status">Add one or more cities in route order.</p>
+  <div class="selection-values"></div>
+</div>
+{% endmacro %}
+
+{% macro activity_fields(day, activity=none, default_item_type='attraction') %}
+{% set selected_type = activity.item_type if activity else default_item_type %}
+<div class="form-grid item-form-grid" data-item-form-fields data-default-category="{{ item_category_defaults|tojson|forceescape }}">
+  <label class="wide">Title <span class="required-mark">*</span><input name="title" maxlength="200" value="{{ activity.title if activity else '' }}" placeholder="e.g. Evening promenade walk" required></label>
+  <label>Item type <select name="item_type">{% for item_type in item_types %}<option value="{{ item_type }}" {% if selected_type == item_type %}selected{% endif %}>{{ item_type|title }}</option>{% endfor %}</select></label>
+  <label>Time <span class="optional-label">Optional</span><input type="time" name="time" value="{{ activity.time.strftime('%H:%M') if activity and activity.is_timed else '' }}"></label>
+  <label>City / route tag <span class="optional-label">Optional</span><select name="city_tag"><option value="">Between cities / no tag</option>{% for city in day_city_lists[day.id] %}<option value="{{ city.name }}" {% if activity and activity.city_tag == city.name %}selected{% endif %}>{{ city.label or city.name }}</option>{% endfor %}</select></label>
+  <label>Place <input name="location" maxlength="200" value="{{ activity.location or '' if activity else '' }}" placeholder="Venue or stop"></label>
+  <label>Expense category <select name="category">{% for category in activity_categories %}<option value="{{ category }}" {% if activity and activity.category == category %}selected{% elif not activity and item_category_defaults[selected_type] == category %}selected{% endif %}>{{ category }}</option>{% endfor %}</select></label>
+  <label>Projected cost <span class="optional-label">Optional</span><input name="projected_amount" type="number" min="0" max="9999999999.99" step="0.01" value="{{ activity.projected_amount if activity and activity.projected_amount else '' }}" placeholder="0.00"></label>
+  <label>Currency <input name="projected_currency" value="{{ activity.projected_currency if activity else 'EUR' }}" pattern="[A-Za-z]{3}" maxlength="3"></label>
+  <label class="wide">Notes <span class="optional-label">Optional</span><textarea name="notes" rows="2">{{ activity.notes or '' if activity else '' }}</textarea></label>
+</div>
+<details class="more-details optional-details" {% if selected_type in ('accommodation', 'rental') %}open{% endif %}>
+  <summary>More details (optional)</summary>
+  <div class="form-grid">
+    <label data-field-group="contact">Address <input name="address" maxlength="300" value="{{ activity.address or '' if activity else '' }}"></label>
+    <label data-field-group="contact">Phone <input name="phone" type="tel" maxlength="50" value="{{ activity.phone or '' if activity else '' }}"></label>
+    <label data-field-group="contact">Website <input name="website" type="text" inputmode="url" maxlength="500" value="{{ activity.website or '' if activity else '' }}" placeholder="https://"></label>
+    <label data-field-group="booking">Confirmation code <input name="confirmation_code" maxlength="100" value="{{ activity.confirmation_code or '' if activity else '' }}"></label>
+    <label data-field-group="stay">Check-in <input name="check_in_date" type="date" min="{{ trip.start_date }}" max="{{ trip.end_date }}" value="{{ activity.check_in_date or '' if activity else '' }}"></label>
+    <label data-field-group="stay">Check-out <input name="check_out_date" type="date" min="{{ trip.start_date }}" max="{{ trip.end_date }}" value="{{ activity.check_out_date or '' if activity else '' }}"></label>
+  </div>
+</details>
+{% endmacro %}
+
+{% macro country_picker(selected=[]) %}
+<div class="chip-picker" data-country-picker data-selected="{{ selected|tojson|forceescape }}">
+  <label for="country-search-{{ 'edit' if trip else 'create' }}">Add a country</label>
+  <input id="country-search-{{ 'edit' if trip else 'create' }}" type="text" autocomplete="off" placeholder="Type any part of a country name" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="country-results-{{ 'edit' if trip else 'create' }}" aria-describedby="country-status-{{ 'edit' if trip else 'create' }}">
+  <ul id="country-results-{{ 'edit' if trip else 'create' }}" class="destination-results" role="listbox" hidden></ul>
+  <div class="selection-tags" aria-label="Selected countries"></div>
+  <p id="country-status-{{ 'edit' if trip else 'create' }}" class="helper" role="status">Select at least one country.</p>
+  <div class="selection-values"></div>
+</div>
+{% endmacro %}
+
+{% macro city_picker(selected=[]) %}
+<div class="chip-picker" data-city-picker data-selected="{{ selected|tojson|forceescape }}">
+  <label for="city-search">Add a city</label>
+  <input id="city-search" type="text" autocomplete="off" placeholder="Type at least two characters" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="city-results" aria-describedby="city-status">
+  <ul id="city-results" class="destination-results" role="listbox" hidden></ul>
+  <div class="selection-tags" aria-label="Selected cities"></div>
+  <p id="city-status" class="helper" role="status">Select countries, then search for one or more cities.</p>
+  <div class="selection-values"></div>
+</div>
+{% endmacro %}
+
+{% macro expense_fields(day, expense=none) %}
+<div class="form-grid">
+  <label>Title <input name="title" maxlength="200" value="{{ expense.title if expense else '' }}" required></label>
+  <label>Date <input name="day_date" type="date" min="{{ trip.start_date }}" max="{{ trip.end_date }}" value="{{ expense.day_date if expense else day.date }}" required></label>
+  <label>Amount <input name="amount" type="number" min="0.01" max="9999999999.99" step="0.01" value="{{ expense.amount if expense else '' }}" required></label>
+  <label>Currency <input name="currency" value="{{ expense.currency if expense else 'EUR' }}" pattern="[A-Za-z]{3}" maxlength="3" required></label>
+  <label>Category <select name="category">{% for category in expense_categories %}<option {% if expense and expense.category == category %}selected{% endif %}>{{ category }}</option>{% endfor %}</select></label>
+  <label>Paid by <input name="paid_by" maxlength="200" value="{{ expense.paid_by if expense else '' }}"></label>
+</div>
+{% endmacro %}
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#153f3d">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="TripSync">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>TripSync{% if trip %} | {{ trip.title }}{% endif %}</title>
+  <link rel="manifest" href="{{ url_for('static', path='manifest.json') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', path='icon-192.png') }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='styles.css') }}">
+  <script src="{{ url_for('static', path='app.js') }}" defer></script>
+</head>
+<body>
+<div class="offline-notice" id="offline-notice" role="status" hidden></div>
+<div class="toast" id="dashboard-toast" role="alert" aria-live="assertive" hidden><span></span><button type="button" aria-label="Dismiss notification">×</button></div>
+<header class="site-header">
+  <div class="header-inner"><a class="brand" href="/">trip<span>sync</span><span class="brand-dot">.</span></a><span class="header-note">TRAVEL, IN HARMONY</span></div>
+</header>
+<main class="shell">
+  {% if not trip %}
+  <section class="hero">
+    <p class="eyebrow">YOUR NEXT CHAPTER STARTS HERE</p>
+    <h1>More memories.<br><em>Less planning.</em></h1>
+    <p>All the little details of your trip, together in one calm place.</p>
+    <form action="/trips/sample" method="post"><button type="submit">Load Sample Trip <span aria-hidden="true">→</span></button></form>
+    <p class="helper">Take a look around with a three-day Italy and Switzerland escape.</p>
+  </section>
+  <section class="home-grid">
+    <div class="panel">
+      <p class="eyebrow">MAKE IT YOURS</p><h2>Plan a new trip</h2>
+      <form action="/trips" method="post" class="stack">
+        <label>Trip name <input name="title" maxlength="200" placeholder="Our summer getaway" required></label>
+        {{ country_picker() }}
+        <div class="destination-field">
+          {{ city_picker() }}
+        </div>
+        <div class="form-grid">
+          <label>Start date <input type="date" name="start_date" required></label>
+          <label>End date <input type="date" name="end_date" required></label>
+        </div>
+        <div class="timezone-summary" aria-live="polite">
+          <strong>Trip time zone</strong>
+          <p data-timezone-summary>Choose a country to derive the IANA time zone automatically.</p>
+        </div>
+        <label>Participant emails <textarea name="participants" rows="2" placeholder="alex@example.com, sam@example.com"></textarea></label>
+        <button type="submit">Create trip <span aria-hidden="true">→</span></button>
+      </form>
+    </div>
+    <div class="panel">
+      <p class="eyebrow">READY WHEN YOU ARE</p><h2>Your trips</h2>
+      {% for saved_trip in trips %}
+      <a class="trip-link" href="/trips/{{ saved_trip.id }}"><span><strong>{{ saved_trip.title }}</strong><small>{{ saved_trip.destination }} · {{ saved_trip.start_date }} – {{ saved_trip.end_date }}</small></span><span aria-hidden="true">↗</span></a>
+      {% else %}<p class="muted">No trips yet. Create one or load the sample to get started.</p>{% endfor %}
+    </div>
+  </section>
+  {% else %}
+  <a class="back-link" href="/">← All trips</a>
+  <section class="trip-heading">
+    <div><p class="eyebrow">YOUR ITINERARY · {{ trip.timezone }}</p><h1>{{ trip.title }}</h1><p>{{ trip.destination }} <span class="separator">/</span> {{ trip.start_date.strftime('%d %b %Y') }} – {{ trip.end_date.strftime('%d %b %Y') }}</p>{% if trip_countries %}<p>{{ trip_countries|join(' · ') }}</p>{% else %}<p>Countries not yet specified.</p>{% endif %}{% if trip_timezones %}<p class="helper">Applicable IANA zones: {{ trip_timezones|join(' · ') }}</p>{% endif %}</div>
+    <div class="traveler-count">{{ participants|length }} traveler{{ '' if participants|length == 1 else 's' }}</div>
+  </section>
+  <section class="panel">
+    <p><a href="/trips/{{ trip.id }}/export.ics">Download calendar (.ics)</a></p>
+    <form action="/trips/{{ trip.id }}/refresh-agents" method="post">
+      <button type="submit">Refresh AI Agents</button>
+    </form>
+    <p class="helper" role="status" data-agent-status="/trips/{{ trip.id }}/agent-status">Agent status: {{ trip.agent_status }}{% if trip.agent_status == 'Refreshing' %} — reload the page to see results.{% endif %}</p>
+  </section>
+  <details class="panel trip-country-edit"><summary>Edit trip countries</summary>
+    <p class="helper">Removing a country also removes its selected trip cities. Reassign any affected days before removing the country.</p>
+    <form action="/trips/{{ trip.id }}/countries" method="post" class="stack">
+      {{ country_picker(trip_countries) }}
+      <button type="submit">Save countries</button>
+    </form>
+  </details>
+  <div class="section-title"><div><p class="eyebrow">THE JOURNEY</p><h2>Day by day</h2></div><span>{{ trip.days|length }} days</span></div>
+  <div class="day-list" data-trip-dashboard>
+  {% for day in trip.days %}
+    <article class="day-card">
+      <div class="day-top">
+        <div class="date-block">{{ icon('calendar') }}<span>DAY {{ loop.index }}</span><strong>{{ day.date.strftime('%d') }}</strong><span>{{ day.date.strftime('%b %Y')|upper }}</span></div>
+        <div class="day-heading"><span class="weekday">{{ day.date.strftime('%A') }} · {{ day.country or '—' }}</span><h3>{{ day_city_lists[day.id]|map(attribute='name')|join(' → ') or 'Add a city' }}</h3>{% if day_city_lists[day.id]|length > 1 %}<p class="route-indicator">{{ icon('route') }} {{ day_city_lists[day.id]|length }}-city route</p>{% endif %}</div>
+        <span class="weather">{{ icon('weather') }} {{ day.weather_summary or '—' }}</span>
+      </div>
+      <div class="timeline">
+        {% for activity in day.activities %}
+        <div class="timeline-item"><time>{{ activity.time.strftime('%H:%M') if activity.is_timed else 'Any time' }}</time><span class="timeline-dot"></span><strong>{{ activity.title }}</strong><span class="item-kind item-{{ activity.item_type }}">{{ icon(activity.item_type) }} {{ activity.item_type|title }}</span>{% if activity.city_tag %}<span class="city-indicator">{{ activity.city_tag }}</span>{% endif %}</div>
+        {% else %}<p class="muted">Nothing planned yet. Add an activity below.</p>{% endfor %}
+      </div>
+      <div class="drawers">
+        <details><summary>Logistics &amp; Stay</summary><div class="drawer-content">
+          {% for item_type in item_types %}
+          <div class="category-heading"><h4>{{ icon(item_type) }} {% if item_type == 'activity' %}Activities{% elif item_type == 'dining' %}Dining{% elif item_type == 'transit' %}Transit{% elif item_type == 'shopping' %}Shopping{% else %}{{ item_type|title }}s{% endif %}</h4><button type="button" class="secondary small quick-add" data-quick-add="{{ item_type }}" data-day-id="{{ day.id }}">+ Add</button></div>
+          {% for activity in day.activities if activity.item_type == item_type %}
+          <div class="detail-item" data-item-type="{{ item_type }}"><div><strong>{{ activity.title }}</strong><p>{{ activity.category }} · Place: {{ activity.location or '—' }}</p>
+            <p>Address: {{ activity.address or activity.enriched_address or '—' }}</p>
+            <p>Phone: {{ activity.phone or activity.enriched_phone or '—' }}</p>
+            {% set item_website = activity_website(activity) %}<p>Website: {% if item_website %}<a href="{{ item_website }}" target="_blank" rel="noopener noreferrer">{{ item_website }}</a>{% else %}—{% endif %}</p>
+            {% if activity.check_in_date or activity.check_out_date %}<p>Stay: {{ activity.check_in_date or '—' }} → {{ activity.check_out_date or '—' }}</p>{% endif %}
+            <p>Projected: {{ activity.projected_currency }} {{ activity.projected_amount|money }}</p>
+            <p>Confirmation: {{ activity.confirmation_code or '—' }}</p>
+            <p>Notes: {{ activity.notes or '—' }}</p>
+            {% if activity.address or activity.phone or activity.website or activity.notes %}<p class="helper">Manual overrides are saved separately and take priority over enriched values.</p>{% endif %}
+            {% if activity.enriched_checkin %}<p>Suggested check-in: {{ activity.enriched_checkin }}</p>{% endif %}
+            {% if activity.enrichment_source %}<p class="helper">Enrichment: {{ activity.enrichment_source }} · {{ activity.enrichment_confidence }}{% if 'demo' in activity.enrichment_source|lower %} — illustrative, not real contact details.{% elif activity.enrichment_source == 'OpenStreetMap' %} · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>{% endif %}{% if activity.enrichment_source_url %} · <a href="{{ activity.enrichment_source_url }}" target="_blank" rel="noopener noreferrer">Source</a>{% endif %}</p>{% endif %}</div>
+            <div class="item-actions">
+              <form action="/trips/{{ trip.id }}/days/{{ day.id }}/items/{{ activity.id }}/move" method="post"><input type="hidden" name="direction" value="up"><button class="secondary small icon-button" type="submit" aria-label="Move {{ activity.title }} up">{{ icon('up') }}</button></form>
+              <form action="/trips/{{ trip.id }}/days/{{ day.id }}/items/{{ activity.id }}/move" method="post"><input type="hidden" name="direction" value="down"><button class="secondary small icon-button" type="submit" aria-label="Move {{ activity.title }} down">{{ icon('down') }}</button></form>
+            </div>
+            <details class="nested"><summary>Edit</summary>
+              <form action="/trips/{{ trip.id }}/days/{{ day.id }}/items/{{ activity.id }}/edit" method="post" class="stack" data-item-form>{{ activity_fields(day, activity) }}<div class="form-errors" role="alert"></div><button type="submit">Save item</button></form>
+              <form action="/trips/{{ trip.id }}/days/{{ day.id }}/items/{{ activity.id }}/delete" method="post" data-confirm="Delete this itinerary item?"><button class="danger" type="submit">Delete item</button></form>
+            </details>
+          </div>
+          {% else %}<p class="muted empty-state">No {{ item_type }} items yet. Use + Add to plan one.</p>{% endfor %}
+          {% endfor %}
+          <details class="nested add-item-panel" data-add-item-panel="{{ day.id }}"><summary>Add itinerary item</summary><form action="/trips/{{ trip.id }}/days/{{ day.id }}/items" method="post" class="stack" data-item-form>{{ activity_fields(day) }}<div class="form-errors" role="alert"></div><button type="submit">Add item</button></form></details>
+          <details class="nested"><summary>Edit day</summary><form action="/trips/{{ trip.id }}/days/{{ day.id }}/edit" method="post" class="stack">{{ day_city_picker(day, day_city_lists[day.id], trip_cities) }}{% if trip_countries %}<label>Primary country <select name="country"><option value="" {% if not day.country %}selected{% endif %}>Optional</option>{% for name in trip_countries %}<option value="{{ name }}" {% if day.country == name %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>{% else %}<p class="helper">Add trip countries to assign one to this day.</p>{% endif %}<label>Theme <input name="theme" maxlength="200" value="{{ day.theme }}"></label><button type="submit">Save day</button></form></details>
+        </div></details>
+        <details><summary>Navigate &amp; Explore</summary><div class="drawer-content">
+          {% if day.destination_brief %}<div><strong>Know Before You Go</strong>{% for line in day.destination_brief.split('\n') %}<p>{{ line }}</p>{% endfor %}{% if day.brief_source_url %}<p><a href="{{ day.brief_source_url }}" target="_blank" rel="noopener noreferrer">Source: Wikipedia ↗</a></p>{% endif %}</div>{% endif %}
+          {% if day.packing_tip %}<p><strong>Packing tip:</strong> {{ day.packing_tip }}</p>{% endif %}
+          {% if day.weather_summary and not day.weather_summary.startswith(('Demo:', 'Offline demo:', 'Forecast unavailable')) %}<p class="helper">Weather: <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a></p>{% endif %}
+          {% for activity in day.activities %}
+          {% set place = activity.address or (activity.enriched_address if activity.enrichment_source == 'OpenStreetMap' else '') or activity.location %}
+          <div class="detail-item"><strong>{{ activity.title }}</strong><p>{{ place or '—' }}</p>{% if activity.enriched_summary %}<p>{{ activity.enriched_summary }}</p>{% endif %}{% if activity.enrichment_hours %}<p><strong>Hours / notes:</strong> {{ activity.enrichment_hours }}</p>{% endif %}{% if place %}<a href="{{ navigation_url(place, 'google') }}" target="_blank" rel="noopener noreferrer">Google Maps ↗</a> <a href="{{ navigation_url(place, 'waze') }}" target="_blank" rel="noopener noreferrer">Waze ↗</a>{% endif %}{% if routes.get(activity.id) %}<p><strong>From previous stop:</strong> {{ routes[activity.id].origin }}</p><a href="{{ routes[activity.id].google }}" target="_blank" rel="noopener noreferrer">Google directions ↗</a> <a href="{{ routes[activity.id].waze }}" target="_blank" rel="noopener noreferrer">Waze directions ↗</a>{% endif %}</div>
+          {% else %}<p class="muted">—</p>{% endfor %}
+        </div></details>
+        <details><summary>Contacts</summary><div class="drawer-content">
+          {% for activity in day.activities %}{% set phone = activity.phone or (activity.enriched_phone if activity.enrichment_source == 'OpenStreetMap' else '') %}{% set phone_link = phone_url(phone) %}{% set site = activity_website(activity) %}<p><strong>{{ activity.title }}</strong> · {% if phone_link %}<a href="{{ phone_link }}">{{ phone }}</a>{% else %}—{% endif %}{% if site %} · <a href="{{ site }}" target="_blank" rel="noopener noreferrer">Website ↗</a>{% endif %} · {{ activity.enrichment_confidence }}</p>{% endfor %}
+          {% for participant in participants %}<p><a href="mailto:{{ quote(participant, safe='@') }}">{{ participant }}</a></p>{% else %}<p>Participants: —</p>{% endfor %}
+        </div></details>
+        <details><summary>Expenses</summary><div class="drawer-content">
+          {% for expense in trip.expenses if expense.day_date == day.date %}
+          <div class="detail-item"><strong>{{ expense.title }}</strong><p>{{ expense.category }} · {{ expense.currency }} {{ expense.amount|money }} · paid by {{ expense.paid_by or '—' }}</p>
+            <details class="nested"><summary>Edit</summary><form action="/trips/{{ trip.id }}/expenses/{{ expense.id }}/edit" method="post" class="stack">{{ expense_fields(day, expense) }}<button type="submit">Save expense</button></form><form action="/trips/{{ trip.id }}/expenses/{{ expense.id }}/delete" method="post" data-confirm="Delete this expense?"><button class="danger" type="submit">Delete expense</button></form></details>
+          </div>
+          {% else %}<p class="muted">No expenses for this day yet.</p>{% endfor %}
+          {% for total in daily_totals if total.date == day.date %}<p><strong>Daily total: {{ total.currency }} {{ total.amount|money }}</strong></p>{% endfor %}
+          {% for total in projected_daily_totals if total.date == day.date %}<p><strong>Projected item total: {{ total.currency }} {{ total.amount|money }}</strong></p>{% endfor %}
+          <details class="nested"><summary>Add expense</summary><form action="/trips/{{ trip.id }}/expenses" method="post" class="stack">{{ expense_fields(day) }}<button type="submit">Add expense</button></form></details>
+        </div></details>
+      </div>
+    </article>
+  {% endfor %}
+  </div>
+  <section class="panel breakdown"><p class="eyebrow">THE BIG PICTURE</p><h2>Expense breakdown</h2>
+    {% for item in breakdown %}<div class="breakdown-row"><span>{{ item.category }}</span><strong>{{ item.currency }} {{ item.amount|money }}</strong></div>
+    {% else %}<p class="muted">Add an expense to see your breakdown.</p>{% endfor %}
+    {% for item in projected_breakdown %}<div class="breakdown-row"><span>Projected {{ item.category|title }}</span><strong>{{ item.currency }} {{ item.amount|money }}</strong></div>{% endfor %}
+    <p class="helper">Recorded and projected totals are grouped separately by category and currency; currencies are not converted.</p>
+  </section>
+  {% endif %}
+</main>
+<footer>Made for the moments that matter. <span>TripSync ©</span></footer>
+</body>
+</html>

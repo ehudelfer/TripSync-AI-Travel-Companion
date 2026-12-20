@@ -2,48 +2,68 @@
 
 **AI-powered mobile travel companion and collaborative itinerary manager**
 
-TripSync is a proposed standalone web application for planning and managing multi-day trips together. It replaces scattered spreadsheets, messages, and booking details with a calm, mobile-friendly daily itinerary. Travelers see the essentials first and expand only the information they need, whether that is a hotel's address, a navigation link, or the day's expenses.
+TripSync is a standalone web application in development for planning and managing multi-day trips. It brings booking details and expenses together in a calm, mobile-friendly daily itinerary. Travelers see the essentials first and expand only the information they need, whether that is a hotel's address, a navigation link, or the day's expenses.
 
 Designed for real trips beyond the classroom, TripSync aims to reduce repetitive data entry, keep everyone on the same page, and deliver useful information at the right moment—even when connectivity is limited.
 
-> **Project status: proposal / pre-implementation.** This repository currently contains this README only. The architecture, features, files, configuration, and commands below describe the intended application; they are not yet implemented and cannot be run as written.
+Trip planning, background enrichment, SMTP briefings, calendar export, and installable offline itinerary viewing are available. Direct Google Calendar synchronization and multi-user accounts are not yet implemented.
 
 ## Key features
 
-- **A focused daily overview:** Browse mobile-friendly itinerary cards and use `+` / accordion drawers to reveal logistics, navigation, contacts, destination guides, and expenses only when needed.
-- **Collaborative trip planning:** Organize destinations, dates, accommodation, transportation, activities, and participant details in a shared multi-day itinerary.
+- **A focused daily overview:** After **Create Trip**, open a date-based management dashboard with essentials first and expandable drawers for destinations/stops, attractions, accommodations, navigation, contacts, visitor guides, and expenses.
+- **Structured itinerary management:** Add, edit, remove, and reorder per-day itinerary items. Accommodation items support check-in/out dates; every item can carry projected cost and currency.
+- **Multi-city days:** Assign an ordered set of trip cities to each date, choose a specific city tag per item, and retain an untagged state for inter-city transitions.
+- **Sparse, context-aware forms:** New entries require only a title and item type. Time, contacts, booking details, and projected cost are optional. Accommodation/rental fields and booking fields expand only when relevant, while all optional fields remain manually available.
+- **Projected expense planning:** Review per-item projections, per-day totals, item-type rollups, and the existing trip-wide recorded-expense breakdown by currency without exchange-rate conversion.
+- **Trip planning:** Add multiple countries and cities with database-backed, deduplicated autocomplete chips, assign a country and city to each day, and organize dates, activities, and participants. Multi-user accounts and synchronization are planned.
+- **Destination search:** City search is restricted to the currently selected countries. Suggestions are deduplicated using city, region, and country metadata, and removing a country clears its selected cities. Search uses the Open-Meteo geocoding service and sends the entered search text and selected country codes to that service; it requires internet access. Location data is based on [GeoNames](https://www.geonames.org/).
+- **Automatic time zones:** The trip's primary and applicable IANA zones are derived from selected countries using the installed IANA `zone.tab` data. There is no manual time-zone picker. For multi-zone countries, the first IANA country zone is the deterministic primary; zones from other selected countries are included in the read-only summary. `Etc/UTC` is the documented fallback only when a country has no IANA-specific entry.
+- **Automated itinerary enrichment:** Background refreshes attach address, phone, website, visitor summary, hours/notes, source links, confidence, and deterministic Google Maps/Waze directions between consecutive items. Demo/offline fallbacks are clearly labeled and unverified.
 - **Expense tracking:** Record expenses and review breakdowns by **Food, Transportation, Accommodation, Leisure,** and **Other**.
-- **Calendar and email coordination:** Plan for Google Calendar integration, SMTP email delivery, and portable `.ics` calendar export.
-- **Mobile installation and offline access:** Install the Progressive Web App (PWA) on supported iOS and Android home screens. A web app manifest and service worker will support offline access to cached itinerary information; live updates and external services require connectivity.
-- **Deterministic demo mode:** Explore the planned workflows with built-in sample data and simulated integrations, without paid API keys or real messages. Results will be repeatable and available offline after the necessary application assets are cached.
+- **Calendar and email coordination:** Download a portable `.ics` itinerary for calendar import and send scheduled SMTP email briefings. Direct Google Calendar synchronization is planned.
+- **Mobile installation and offline viewing:** Install the PWA on supported devices and read recently opened itineraries without a connection.
+- **Sample trip:** Load a deterministic three-day Rome and Zurich itinerary without API keys. Weather and advice in the sample are illustrative, not live forecasts.
 
 ## Autonomous background agents
 
-TripSync's planned lightweight Python agents will enrich and maintain trip information in the background. External data and AI-generated advice should be treated as helpful suggestions, not guaranteed facts.
+TripSync refreshes the first three agents after a trip or activity is created or edited, when a day is edited, or when **Refresh AI Agents** is pressed. Results appear after reloading once the status reports completion. Packing tips use deterministic rules; destination briefings use source text rather than an LLM. External information and advice are suggestions, not guaranteed facts.
 
-| Agent | Planned responsibility |
+| Agent | Responsibility |
 | --- | --- |
 | **Venue & Contact Enrichment** | When a traveler enters an accommodation, restaurant, or rental agency, retrieve available street address, phone number, and check-in details, and prepare one-tap Google Maps and Waze navigation links. Information depends on the selected data provider and may require review. |
 | **Weather & Packing Advisor** | Check multi-day forecasts for temperature, precipitation probability, and wind speed; produce actionable clothing and activity tips for each day. Forecast availability depends on the destination and forecast horizon. |
 | **Destination Briefing** | Gather concise cultural, historical, and practical visitor highlights for each itinerary stop. |
-| **Night-Before Briefing Dispatcher** | At **20:00 in the trip's local time zone**, compile tomorrow's itinerary, forecast, tips, navigation links, and key vendor contacts for participants' email and synced calendars. |
+| **Night-Before Briefing Dispatcher** | At **20:00 in the trip's local time zone**, compile tomorrow's itinerary, forecast, tips, navigation links, and key vendor contacts for participants' email, or save a local preview. |
 
-The scheduler is intended to account for the trip's time zone, including daylight-saving changes. Email and calendar delivery require configured integrations; demo mode will simulate those actions instead of contacting external accounts.
+The scheduler accounts for the trip's time zone, including daylight-saving changes. It must be running separately; demo mode saves a local preview instead of sending email.
 
 ## Inputs and expected outputs
 
 | Inputs | Expected outputs |
 | --- | --- |
-| Trip destination or destinations, travel dates, and trip time zone | A multi-day itinerary with interactive, mobile-friendly daily cards |
+| Selected countries, one or more suggested cities, and travel dates | A multi-day itinerary with country-derived IANA zones and mobile-friendly daily cards |
 | Participant email addresses | Participant coordination, calendar events, and automated 20:00 night-before email briefings |
 | Daily accommodation, transportation, and activity entries | Expandable logistics, auto-populated contact details, and navigation links |
 | Destinations and itinerary dates | Weather forecasts, AI-assisted packing and activity advice, and destination briefings |
 | Categorized expenses and amounts | Expense summaries and category breakdowns |
 | Optional calendar and email integration settings | `.ics` exports and, when configured, Google Calendar synchronization and SMTP delivery |
+| Destinations/stops, attractions, accommodations, order, and projected costs | A date-based dashboard with item CRUD, projected rollups, and route/contact enrichment |
 
 ## System architecture
 
-The proposed FastAPI application serves the itinerary interface and API. SQLAlchemy persists trip data in SQLite, while Python agents enrich itinerary entries using external services or deterministic demo data. APScheduler runs the nightly dispatcher in the trip's local time zone. The PWA caches itinerary assets and data for offline reading, and calendar/email adapters provide exports or optional external delivery.
+The FastAPI application renders the itinerary interface and handles form submissions. SQLAlchemy persists trips in a local SQLite database. A service worker caches static assets and recent itinerary snapshots; the first three agents run as in-process background tasks, and a separate scheduler dispatches email or previews. Direct calendar API synchronization is planned.
+
+Creating a trip validates and persists the selected countries, cities, and derived IANA zones, creates one `DayPlan` for every date, and redirects with HTTP 303 to `/trips/{id}`. The trip page is the dashboard. Each `DayPlan` owns ordered `Activity` records; the `item_type` field identifies `destination`, `attraction`, or `accommodation` while retaining compatibility with existing activity endpoints and calendar/email consumers.
+
+Each day now has `cities_json`, a backward-compatible ordered list seeded from the legacy `city` column during migration. Existing day behavior continues to expose the first city through `DayPlan.city`; newer clients use the complete list. Day-city chips only allow cities already selected for the trip, and removing a day city clears item city tags that no longer exist. Item `city_tag` is optional, so transit or inter-city entries can remain unassigned.
+
+Adding, editing, or deleting an item schedules the same generation-guarded, non-blocking refresh pipeline used by trip-wide enrichment. The pipeline enriches only separate enriched columns. User address, phone, website, notes, and booking fields remain in independent manual columns and always take display priority. Results can be `user`, `enriched`, `demo`, or absent; demo/offline contacts are marked unverified and are never used to create navigation links or telephone links. Re-enrichment is deterministic and stale generation results are discarded.
+
+`/trips/{trip_id}/days/{day_id}/items` accepts `item_type`, time/title, location/contact fields, projected amount/currency, and optional accommodation check-in/out dates. Existing `/activities` routes remain aliases. Reorder with `/trips/{trip_id}/days/{day_id}/items/{item_id}/move`; the dashboard computes consecutive Google Maps and Waze direction links from the saved order. Projected item amounts are rolled up separately from existing recorded expenses so existing expense behavior remains unchanged.
+
+Item forms submit minimal entries without requiring time, phone, website, confirmation, or stay dates. Item types map to sensible expense defaults: attraction/activity/ticket → Leisure, dining → Food, transit/destination → Transportation, accommodation → Accommodation, rental → Rental, and shopping → Other. Users may override the expense category. A bare `https://` is treated as empty, and a domain is normalized to `https://domain`.
+
+AJAX dashboard saves preserve the form DOM on failure and display field-specific inline errors plus a dismissible toast. Error responses requested with JSON accept headers include `detail` and an `errors` array with `field`/`message` pairs. Unexpected dashboard failures are logged and returned as structured HTTP 500 JSON rather than crashing the submission.
 
 ```text
 Browser / installed PWA
@@ -56,7 +76,7 @@ FastAPI application ---- SQLAlchemy / SQLite
         +---- APScheduler ---- email / calendar integrations
 ```
 
-### Planned technology stack
+### Technology stack
 
 | Component | Technology | Purpose |
 | --- | --- | --- |
@@ -69,31 +89,34 @@ FastAPI application ---- SQLAlchemy / SQLite
 | Integrations | Google Calendar, SMTP, and `.ics` export | Calendar coordination and email briefings |
 | Testing | pytest | Automated application and integration tests |
 
-### Planned repository structure
+### Repository structure
 
-The following is a **target layout**, not a list of files currently available:
+The following includes both current files and planned additions:
 
 ```text
 TripSync-AI-Travel-Companion/
 ├── main.py                 # FastAPI application entry point
 ├── database.py             # Database setup and persistence
-├── scheduler.py            # Scheduled and manual briefing dispatch
+├── scheduler.py            # Local-time briefing dispatch and test command
 ├── agents/                 # Enrichment, weather, and destination agents
 ├── static/
+│   ├── styles.css          # Mobile-first styles
+│   ├── app.js              # Interface interactions
 │   ├── manifest.json       # PWA installation metadata
 │   ├── service-worker.js   # Offline caching
-│   └── ...                 # CSS, JavaScript, and icons
+│   ├── icon-192.png        # PWA icon
+│   └── icon-512.png        # PWA icon
 ├── templates/              # Itinerary and other web page templates
 ├── sample_data/            # Deterministic demo fixtures
 ├── tests/                  # Automated tests
-├── .env.example            # Example optional integration configuration
+├── .env.example            # Optional integration configuration
 ├── requirements.txt        # Python dependencies
 └── README.md
 ```
 
-## Planned setup, running, and testing
+## Setup, running, and testing
 
-These instructions describe the intended developer experience **after implementation**. Only cloning the existing repository is currently available; the dependency file, configuration example, application, scheduler, and tests still need to be created.
+The application runs locally without API keys. Python 3.11 or newer is the intended runtime.
 
 ### 1. Clone the repository
 
@@ -122,7 +145,7 @@ On Windows PowerShell:
 .\.venv\Scripts\Activate.ps1
 ```
 
-Then install the planned dependencies:
+Then install the dependencies:
 
 ```bash
 python -m pip install -r requirements.txt
@@ -130,9 +153,9 @@ python -m pip install -r requirements.txt
 
 ### 3. Configure integrations
 
-The intended default is a **zero-config demo mode**: sample data and simulated weather, enrichment, email, and calendar workflows require no paid API keys. For real integrations, the planned `.env.example` will document optional LLM, SMTP, and Google Calendar settings and any provider-specific credentials.
+No configuration is required: `DEMO_MODE=true` is the default. Demo forecasts, destination tips, addresses, and phone numbers are deterministic illustrations, not real travel information. Demo phone numbers and generated addresses are not used for contact or navigation links.
 
-Once that example file exists, copy it before editing:
+Optionally copy the example file for future configuration:
 
 ```bash
 cp .env.example .env
@@ -144,23 +167,70 @@ On Windows PowerShell, use:
 Copy-Item .env.example .env
 ```
 
-Keep credentials out of version control. Real email and calendar delivery will require valid configuration and participant authorization where applicable.
+Set `DEMO_MODE=false` for live lookups. The app loads `.env` without overriding existing environment variables. Live mode sends venue names, cities, and countries to Nominatim/OpenStreetMap, cities and countries to Open-Meteo, and city names to Wikipedia. Do not enter private information in these fields. Optional `LLM_API_KEY` enables OpenAI extraction from public OpenStreetMap check-in tags; `LLM_MODEL` selects the model. The raw tag is sent to OpenAI, and extraction is accepted only when present verbatim in the tag. Keep credentials out of version control.
 
-### 4. Run the application and test a briefing
+OpenStreetMap data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright); Wikipedia extracts are attributed in the interface. Live forecasts cover up to 16 days; other dates are marked unavailable. When a provider is unreachable, clearly labeled offline demo data is used; verify all details independently. User-entered contact and address fields are never overwritten.
 
-Start the planned local server:
+The public [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/) limits use to one request per second and requires caching and identification. TripSync uses an in-memory cache and rate limiter in **one process only**; do not run multiple workers or instances against the public service. Avoid bulk use, and configure `NOMINATIM_URL` for an appropriate self-hosted or authorized service if necessary. Cache is lost on restart. FastAPI background tasks are not durable: a server restart can interrupt them; press **Refresh AI Agents** to retry.
+
+For email delivery, set `DEMO_MODE=false`, `SMTP_HOST`, `SMTP_USER` (an email address used as the sender and login), and `SMTP_PASS`. `SMTP_PORT` defaults to 587 with STARTTLS; port 465 uses implicit TLS. Other ports also require STARTTLS. In demo mode or with incomplete SMTP settings, a digest is saved as `last_digest_preview.html` rather than sent. The preview and exported calendars can contain private contacts and booking details; keep them private. The preview is ignored by Git. `GOOGLE_CALENDAR_CREDENTIALS` is a placeholder for future API integration.
+
+### 4. Run the application
+
+Start the local server:
 
 ```bash
 uvicorn main:app --reload
 ```
 
-Then open `http://127.0.0.1:8000` in a browser. In a separate terminal with the environment activated, manually trigger the planned night-before briefing:
+Open `http://127.0.0.1:8000` in a browser and select **Load Sample Trip**, or create a trip. Expand **Logistics & Stay** to add and edit activities or the day's city and theme; use **Expenses** to manage expenses. Each sample load creates a separate trip. Expenses must be positive; daily totals and category breakdowns are grouped by currency without exchange-rate conversion. New trips may span up to 366 days.
+
+Choose at least one country using the empty-input country autocomplete. Results are queried from the normalized SQLite country catalog as you type; the catalog and IANA mappings are seeded idempotently with uniqueness constraints by code and normalized name. Add or remove chips with the mouse or keyboard. The full country list is never rendered or returned for an empty query.
+
+After countries are selected, add one or more cities using the same chip pattern. Enter at least two characters and choose a suggestion; unrecognized free-text values are not added. Search requests include every selected country code, and same-named cities in different regions or countries remain distinct. Removing a country clears its dependent selected cities. Use **Edit trip countries** for existing trips; days assigned to a removed country must be reassigned first.
+
+Trip time zones are read-only and derived automatically from the selected countries. The primary zone is the first IANA zone for the first selected country, with a stable country/order fallback; all unique applicable zones are shown in the summary and persisted in `timezones_json`. Submitting a legacy `timezone` form value has no effect. A trip still stores one primary zone because calendar export and nightly briefings require one deterministic local clock.
+
+The `POST /trips` form accepts repeated `countries` values and repeated `cities` values. Each city value is JSON metadata from `/destinations` (`name`, `region`, `country`, `country_code`, and `label`); duplicate metadata is collapsed by normalized city, region, and country code. The legacy `destination` string remains accepted when integrating older clients, but it is not used by the new UI. `/api/countries?q=...` performs case-insensitive partial matching and returns no records for an empty query. `/destinations` accepts repeated `country` codes.
+
+Existing SQLite databases are upgraded automatically at startup without changing existing destinations or days. Restart the server after updating the application so pending schema upgrades can run. New trips store rich city selections; migrated trips retain an empty `cities_json` until edited. Existing trips retain their stored primary time zone until trip countries are edited; countries are never inferred from free-text destinations.
+
+Download **Calendar (.ics)** from a trip page and import it into Apple Calendar, Google Calendar, or Outlook. Events use the trip time zone and start times; no duration is invented because activities do not have end times. Imports are snapshots, not ongoing synchronization.
+
+The day dashboard groups items by **Destination**, **Attraction**, and **Accommodation**, with manual controls to reorder, edit, or remove them. Use arrow controls before items with the same time to change route order. Projected item costs appear in each item, the day's projected total, and the trip-wide projected item-type breakdown. Recorded expenses continue to appear in their original per-day and category/currency totals.
+
+The dashboard now also supports Dining, Transit, Rental, Ticket, Activity, and Shopping badges and provides quick-add actions for each category. Inline SVG icons are used for item types, routes, weather, calendar, navigation, and quick actions without adding a frontend dependency.
+
+Enrichment uses the existing weather and Wikipedia-backed destination agents plus OpenStreetMap/Nominatim for place address, official phone, website, opening hours/notes, and source identity. Demo mode uses deterministic clearly labelled fixtures without network calls. Live lookup failures fall back to unverified offline demo metadata without replacing manual fields. OpenStreetMap and Wikipedia attribution are retained in the expanded drawers.
+
+#### Install and use offline
+
+Service workers and installation require HTTPS, or `localhost` on the device itself. A phone cannot reach a computer's `127.0.0.1`; use a trusted HTTPS deployment accessible to that phone. The app has no authentication, so do not expose it on an untrusted network.
+
+- **Android:** Open the HTTPS site in a supported browser and choose **Install app** or **Add to Home screen** from its menu.
+- **iPhone/iPad:** Open the HTTPS site in Safari, tap **Share**, then **Add to Home Screen**.
+
+While connected, open each trip you want to take offline and wait for it to load. TripSync saves the home page and up to 20 recent itinerary HTML/API responses on that device. Offline, the home page links to saved trips; an unvisited or evicted trip shows an offline message. Cached pages are marked as potentially stale and are read-only: edits are not queued. Reconnect and reload before editing. Weather refreshes, search, calendar export, and external maps require connectivity.
+
+Cached pages and API responses may contain participant emails, booking codes, addresses, and expenses. They are stored on the device and may be evicted by the browser; avoid shared devices and clear the site's browser data to remove them. The read-only endpoint `/api/trips/{trip_id}/itinerary` provides the same itinerary data as JSON; a cached offline response includes `X-TripSync-Offline: true`.
+
+In a second terminal with the environment activated, keep the scheduler running:
+
+```bash
+python scheduler.py
+```
+
+It checks each minute for trips with a day tomorrow and dispatches at 20:00 in each trip's time zone. A database record prevents repeated attempts for the same trip and date. The scheduler does not catch up if stopped at 20:00, and failed or interrupted attempts are logged but not automatically retried; a crash after a claim can prevent delivery. SMTP may partially accept a message, so inspect logs before any manual retry.
+
+To generate a sample briefing immediately without modifying the trip database:
 
 ```bash
 python scheduler.py --test-digest
 ```
 
-In demo mode, the manual test is intended to simulate delivery rather than send real email or modify calendars.
+This uses tomorrow in the sample trip's time zone. It writes the preview in demo/unconfigured mode; with live SMTP configured, it sends only to `SMTP_USER`, never to the sample's placeholder participants.
+
+The SQLite database is stored in `tripsync.db` in the project directory. This is a local prototype without authentication or access control; do not expose it to an untrusted network or use real sensitive trip data.
 
 ### 5. Run automated tests
 
@@ -171,9 +241,9 @@ pytest
 ## Development roadmap
 
 1. **Core backend and UI:** Define the trip data model, persistence, itinerary editing, categorized expenses, and progressive-disclosure daily cards.
-2. **Background AI agents:** Add venue/contact enrichment, weather and packing advice, destination briefings, and deterministic demo providers.
-3. **Email, calendar, and scheduler:** Add `.ics` export, optional Google Calendar and SMTP integrations, and the 20:00 local-time night-before dispatcher.
-4. **PWA mobile polish and tests:** Add home-screen installation and offline caching, refine the mobile experience, and expand automated tests.
+2. **Background AI agents:** Implemented venue/contact enrichment, weather and packing advice, destination briefings, and deterministic demo providers.
+3. **Email, calendar, and scheduler:** Implemented `.ics` export, SMTP delivery, and the 20:00 local-time dispatcher; direct Google Calendar integration remains planned.
+4. **PWA mobile polish and tests:** Implemented home-screen installation, read-only offline snapshots, and automated tests.
 
 ---
 

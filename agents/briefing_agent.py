@@ -1,0 +1,144 @@
+import json
+import logging
+import os
+import smtplib
+import ssl
+from datetime import date, datetime, time, timezone
+from email.message import EmailMessage
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from email_validator import validate_email
+from icalendar import Calendar, Event, Timezone
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+
+from agents import demo_mode
+from travel_links import activity_address, activity_phone, navigation_url, phone_url
+
+
+ROOT = Path(__file__).resolve().parent.parent
+PREVIEW_PATH = ROOT / "last_digest_preview.html"
+logger = logging.getLogger(__name__)
+templates = Environment(
+    loader=FileSystemLoader(ROOT / "templates"),
+    autoescape=select_autoescape(("html", "xml")),
+)
+
+
+def render_digest(trip, digest_date):
+    if not trip.start_date <= digest_date <= trip.end_date:
+        raise ValueError("Digest date is outside the trip")
+    day = next((item for item in trip.days if item.date == digest_date), None)
+    activities = sorted(
+        day.activities,
+        key=lambda item: (item.sort_order, item.is_timed is False, item.time, item.id or 0),
+    ) if day else []
+    return templates.get_template("email_digest.html").render(
+        trip=trip, day=day, digest_date=digest_date, activities=activities,
+        activity_address=activity_address, activity_phone=activity_phone,
+        navigation_url=navigation_url, phone_url=phone_url,
+    )
+
+
+def smtp_settings():
+    host = os.getenv("SMTP_HOST", "").strip()
+    user = os.getenv("SMTP_USER", "").strip()
+    password = os.getenv("SMTP_PASS", "")
+    if not all((host, user, password)):
+        if any((host, user, password)):
+            logger.warning("SMTP configuration is incomplete; saving a digest preview instead")
+        return None
+    port_text = os.getenv("SMTP_PORT", "").strip() or "587"
+    try:
+        port = int(port_text)
+    except ValueError as exc:
+        raise ValueError("SMTP_PORT must be a valid port number") from exc
+    if not 1 <= port <= 65535:
+        raise ValueError("SMTP_PORT must be between 1 and 65535")
+    sender = validate_email(user, check_deliverability=False).normalized
+    return host, port, sender, password
+
+
+def deliver_digest(trip, digest_date, preview_path=None, recipients=None):
+    html = render_digest(trip, digest_date)
+    if demo_mode():
+        settings = None
+    else:
+        settings = smtp_settings()
+    if settings is None:
+        path = Path(preview_path) if preview_path is not None else PREVIEW_PATH
+        path.write_text(html, encoding="utf-8")
+        logger.info("Digest preview saved to %s", path)
+        return "previewed"
+
+    host, port, sender, password = settings
+    if recipients is None:
+        recipients = json.loads(trip.participants_json)
+    if not isinstance(recipients, list) or not recipients or not all(isinstance(item, str) for item in recipients):
+        raise ValueError("At least one valid participant email is required for delivery")
+    recipients = list(dict.fromkeys(
+        validate_email(item, check_deliverability=False).normalized for item in recipients
+    ))
+    message = EmailMessage()
+    message["Subject"] = f"TripSync: {trip.title} — {digest_date.isoformat()}"
+    message["From"] = sender
+    message["To"] = ", ".join(recipients)
+    message.set_content("Your TripSync itinerary is available in the HTML part of this email.")
+    message.add_alternative(html, subtype="html")
+    context = ssl.create_default_context()
+    if port == 465:
+        connection = smtplib.SMTP_SSL(host, port, timeout=15, context=context)
+    else:
+        connection = smtplib.SMTP(host, port, timeout=15)
+    with connection as smtp:
+        if port != 465:
+            smtp.starttls(context=context)
+        smtp.login(sender, password)
+        refused = smtp.send_message(message, from_addr=sender, to_addrs=recipients)
+        if refused:
+            raise RuntimeError(f"SMTP rejected {len(refused)} recipient(s); no automatic retry")
+    logger.info("Digest sent for trip %s and date %s", trip.id, digest_date)
+    return "sent"
+
+
+def export_calendar(trip) -> bytes:
+    zone = ZoneInfo(trip.timezone)
+    calendar = Calendar()
+    calendar.add("prodid", "-//TripSync//Travel Itinerary//EN")
+    calendar.add("version", "2.0")
+    calendar.add("calscale", "GREGORIAN")
+    calendar.add("x-wr-calname", trip.title)
+    margin = 370
+    first_date = date.fromordinal(max(date.min.toordinal(), trip.start_date.toordinal() - margin))
+    last_date = date.fromordinal(min(date.max.toordinal(), trip.end_date.toordinal() + margin))
+    calendar.add_component(Timezone.from_tzinfo(zone, first_date=first_date, last_date=last_date))
+    for day in trip.days:
+        for activity in sorted(
+            day.activities,
+            key=lambda item: (item.sort_order, item.is_timed is False, item.time, item.id or 0),
+        ):
+            event = Event()
+            if not activity.calendar_uid:
+                raise ValueError("Activity is missing its calendar UID; restart to upgrade the database")
+            event.add("uid", f"{activity.calendar_uid}@tripsync.local")
+            event.add("dtstamp", datetime.now(timezone.utc))
+            event.add("dtstart", datetime.combine(
+                day.date, activity.time if activity.is_timed else time.min, tzinfo=zone
+            ))
+            event.add("summary", activity.title)
+            place = activity_address(activity)
+            if place:
+                event.add("location", place)
+            details = []
+            if activity.location and activity.location != place:
+                details.append(f"Venue: {activity.location}")
+            if activity.notes:
+                details.append(activity.notes)
+            if activity_phone(activity):
+                details.append(f"Phone: {activity_phone(activity)}")
+            if activity.confirmation_code:
+                details.append(f"Confirmation: {activity.confirmation_code}")
+            if details:
+                event.add("description", "\n".join(details))
+            calendar.add_component(event)
+    return calendar.to_ical()

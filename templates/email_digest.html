@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>TripSync itinerary</title></head>
+<body style="font-family:Arial,sans-serif;color:#173c38;line-height:1.5;margin:0;padding:24px">
+  <div style="max-width:620px;margin:auto">
+    <p style="color:#53766c">TRIPSYNC · NIGHT-BEFORE BRIEFING</p>
+    <h1>{{ trip.title }}</h1>
+    <h2>{{ digest_date.strftime('%A, %d %B %Y') }}</h2>
+    <p>{{ (day.city if day else trip.destination) or '—' }}{% if day and day.cities_json and day.cities_json != '[]' %} · multi-city day{% endif %}{% if day and day.country %} · {{ day.country }}{% endif %} · {{ trip.timezone }}</p>
+    <p><strong>Weather:</strong> {{ day.weather_summary or 'Unavailable' if day else 'Unavailable' }}<br>
+      <strong>Packing:</strong> {{ day.packing_tip or 'Check the forecast before travel.' if day else 'Check the forecast before travel.' }}</p>
+    <h2>Tomorrow's schedule</h2>
+    {% for activity in activities %}
+    {% set place = activity_address(activity) %}
+    {% set phone = activity_phone(activity) %}
+    {% set phone_link = phone_url(phone) %}
+    <div style="border-top:1px solid #dce8e1;padding:12px 0">
+      <p><strong>{{ activity.time.strftime('%H:%M') }} · {{ activity.title }}</strong> ({{ activity.category }})</p>
+      {% if activity.location and activity.location != place %}<p>Venue: {{ activity.location }}</p>{% endif %}
+      {% if place %}<p>{{ place }}<br><a href="{{ navigation_url(place, 'google') }}">Google Maps</a> · <a href="{{ navigation_url(place, 'waze') }}">Waze</a></p>{% endif %}
+      {% if phone %}<p>Phone: {% if phone_link %}<a href="{{ phone_link }}">{{ phone }}</a>{% else %}{{ phone }}{% endif %}</p>{% endif %}
+      {% if activity.confirmation_code %}<p>Confirmation: {{ activity.confirmation_code }}</p>{% endif %}
+      {% if activity.notes %}<p>{{ activity.notes }}</p>{% endif %}
+      {% if activity.enrichment_source == 'OpenStreetMap' %}<p>Venue data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>; verify details.</p>{% endif %}
+    </div>
+    {% else %}<p>No activities are scheduled.</p>{% endfor %}
+    <p style="font-size:12px;color:#53766c">Verify travel details and forecasts before departure.</p>
+  </div>
+</body>
+</html>
