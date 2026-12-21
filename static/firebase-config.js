@@ -8,3 +8,8 @@ export const firebaseConfig = {
   appId: "1:249650744602:web:3dd2323a14119b92d0b0a3",
   measurementId: "G-H1XDM86MV8",
 };
+
+export const emailDeliveryConfig = {
+  apiUrl: "",
+  webhookUrl: "",
+};

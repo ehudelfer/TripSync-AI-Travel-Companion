@@ -8,6 +8,7 @@ from email.message import EmailMessage
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from dotenv import load_dotenv
 from email_validator import validate_email
 from icalendar import Calendar, Event, Timezone
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -17,6 +18,7 @@ from travel_links import activity_address, activity_phone, navigation_url, phone
 
 
 ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(ROOT / ".env")
 PREVIEW_PATH = ROOT / "last_digest_preview.html"
 CREATION_PREVIEW_PATH = ROOT / "last_creation_email_preview.html"
 logger = logging.getLogger(__name__)
@@ -44,7 +46,7 @@ def render_digest(trip, digest_date):
 def smtp_settings():
     host = os.getenv("SMTP_HOST", "").strip()
     user = os.getenv("SMTP_USER", "").strip()
-    password = os.getenv("SMTP_PASS", "")
+    password = os.getenv("SMTP_PASS", "").strip()
     if not all((host, user, password)):
         if any((host, user, password)):
             logger.warning("SMTP configuration is incomplete; saving an email preview instead")
@@ -84,9 +86,10 @@ def _deliver_html(subject, html, recipients, settings):
         if port != 465:
             smtp.starttls(context=context)
         smtp.login(sender, password)
-        refused = smtp.send_message(message, from_addr=sender, to_addrs=recipients)
+        refused = smtp.sendmail(sender, recipients, message.as_string())
         if refused:
             raise RuntimeError(f"SMTP rejected {len(refused)} recipient(s); no automatic retry")
+    logger.info("SMTP send succeeded recipients=%s", recipients)
     return recipients
 
 
@@ -152,7 +155,10 @@ def deliver_trip_created(trip, dashboard_url, preview_path=None, recipients=None
         recipients,
         settings,
     )
-    logger.info("Trip creation confirmation sent for trip %s", trip.id)
+    logger.info(
+        "Trip creation confirmation sent for trip %s recipients=%s",
+        trip.id, recipients,
+    )
     return "sent"
 
 

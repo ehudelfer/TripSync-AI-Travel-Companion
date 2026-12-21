@@ -250,6 +250,20 @@ To generate a sample briefing immediately without modifying the trip database:
 python scheduler.py --test-digest
 ```
 
+To verify real SMTP creation-email delivery in one line (set `DEMO_MODE=false` and the
+SMTP variables in `.env` first):
+
+```bash
+python scheduler.py --test-creation you@example.com
+```
+
+The GitHub Pages build uses the optional `emailDeliveryConfig.apiUrl` in
+`static/firebase-config.js` when available. A local development default probes
+`http://127.0.0.1:8000/api/trips/send-confirmation`; if neither a backend nor
+`emailDeliveryConfig.webhookUrl` is configured/reachable, the dashboard explicitly
+states that no email was sent and offers a prefilled `mailto:` draft plus `.ics`
+download.
+
 This uses tomorrow in the sample trip's time zone. It writes the preview in demo/unconfigured mode; with live SMTP configured, it sends only to `SMTP_USER`, never to the sample's placeholder participants.
 
 The SQLite database is stored in `tripsync.db` in the project directory. This is a local prototype without authentication or access control; do not expose it to an untrusted network or use real sensitive trip data.

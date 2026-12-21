@@ -1,4 +1,4 @@
-const SHELL_CACHE = "tripsync-shell-v10";
+const SHELL_CACHE = "tripsync-shell-v11";
 const PAGE_CACHE = "tripsync-pages-v2";
 const MAX_SNAPSHOTS = 20;
 const SCOPE_PATH = new URL(self.registration.scope).pathname.replace(/\/$/, "");

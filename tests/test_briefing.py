@@ -104,8 +104,8 @@ def test_smtp_delivery_is_encrypted_and_reaches_participants(application, monkey
         def login(self, user, password):
             calls.append(("login", user, password))
 
-        def send_message(self, message, from_addr, to_addrs):
-            calls.append(("send", from_addr, to_addrs, message.get_body(preferencelist=("html",)).get_content()))
+        def sendmail(self, from_addr, to_addrs, message):
+            calls.append(("send", from_addr, to_addrs, message))
             return {}
 
     monkeypatch.setattr(briefing_agent.smtplib, "SMTP", FakeSMTP)

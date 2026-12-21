@@ -41,7 +41,7 @@ def test_manifest_icons_and_service_worker_are_served():
         assert "javascript" in worker.headers["content-type"]
         assert worker.headers["service-worker-allowed"] == "/"
         assert worker.headers["cache-control"] == "no-cache"
-        assert 'tripsync-shell-v10' in worker.text
+        assert 'tripsync-shell-v11' in worker.text
         assert "registration.scope" in worker.text
         assert "await fetch(request)" in worker.text
     finally:
@@ -100,8 +100,11 @@ def test_github_pages_app_and_firebase_modular_sdk_are_available():
         "data-export-calendar", "data-refresh-weather", "data-trip-lookup",
         "geocoding-api.open-meteo.com", "api.open-meteo.com", "text/calendar",
         "Google Maps", "Waze", "Offline Mode", "Live Sync", "pendingTrips",
+        "sendStaticConfirmation", "/api/trips/send-confirmation",
+        "No confirmation backend is configured or reachable", "mailto:",
     ):
         assert feature in script
+    assert "emailDeliveryConfig" in config
     assert all(category in script for category in (
         "Food", "Transportation", "Accommodation", "Leisure", "Other"
     ))

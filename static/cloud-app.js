@@ -1,6 +1,6 @@
 import { initializeApp, getApp, getApps } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import { getDatabase, ref, onValue, set, push, update, remove, get } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
-import { firebaseConfig } from "./firebase-config.js";
+import { emailDeliveryConfig, firebaseConfig } from "./firebase-config.js";
 
 const CACHE_KEY = "tripsync-cloud-snapshots-v2";
 const PENDING_KEY = "tripsync-cloud-pending-v1";
@@ -32,6 +32,7 @@ let selectedTripId = new URL(location.href).searchParams.get("trip");
 let lookupMode = false;
 let firebaseReady = false;
 let lastStaticSave = Promise.resolve();
+let emailDeliveryMessage = "";
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => ({
@@ -212,6 +213,10 @@ function renderHome() {
       <h1>More memories.<br><em>Less planning.</em></h1>
       <p>All the little details of your trip, together in one calm place — now shared across devices.</p>
       <button type="button" class="secondary small" data-load-sample>Load Sample Trip <span aria-hidden="true">→</span></button>
+    </section>
+    <section class="panel email-delivery-notice" data-email-delivery-notice ${emailDeliveryMessage ? "" : "hidden"}>
+      <p data-email-delivery-message>${escapeHtml(emailDeliveryMessage)}</p>
+      <div class="email-fallback-actions" data-email-fallback-actions></div>
     </section>
     <div class="sync-toolbar"><span class="sync-pill" data-sync-status>Connecting…</span></div>
     <section class="home-grid">
@@ -555,7 +560,7 @@ function wireTripCreator() {
       renderSelections();
     }
   });
-  form.addEventListener("submit", (event) => {
+  form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const values = new FormData(form);
     const participants = parseEmails(values.get("participants"));
@@ -576,10 +581,11 @@ function wireTripCreator() {
       timezones: timezones.length ? timezones : selectedCountries[0].timezones, participants, days, expenses: [],
       source: "github-pages", updatedAt: new Date().toISOString(),
     });
-    saveTrip(trip, true);
+    await saveTrip(trip, true);
     selectedTripId = tripId(trip);
     history.pushState(null, "", tripUrl(selectedTripId));
     renderDashboard(trip);
+    await sendStaticConfirmation(trip);
   });
   renderSelections();
 }
@@ -705,6 +711,95 @@ function exportCalendar(trip) {
   link.download = `tripsync-trip-${tripId(trip)}.ics`;
   link.click();
   URL.revokeObjectURL(link.href);
+}
+
+function confirmationPayload(trip) {
+  return {
+    id: tripId(trip),
+    title: trip.title,
+    destination: trip.destination,
+    countries: trip.countries,
+    cities: trip.cities,
+    start_date: trip.start_date,
+    end_date: trip.end_date,
+    timezone: trip.timezone,
+    timezones: trip.timezones,
+    recipients: trip.participants,
+    dashboard_url: tripUrl(tripId(trip)),
+  };
+}
+
+function showEmailDeliveryFallback(trip, message) {
+  emailDeliveryMessage = message;
+  renderDashboardIfSelected(trip);
+  const notice = root.querySelector("[data-email-delivery-notice]");
+  const actions = root.querySelector("[data-email-fallback-actions]");
+  if (!notice || !actions) return;
+  notice.hidden = false;
+  const subject = `TripSync: ${trip.title}`;
+  const body = [
+    `Your trip "${trip.title}" is ready.`,
+    `Dates: ${trip.start_date} to ${trip.end_date}`,
+    `Places: ${trip.destination}`,
+    `Open: ${tripUrl(tripId(trip))}`,
+  ].join("\n\n");
+  const mailto = document.createElement("a");
+  mailto.className = "button-link";
+  mailto.href = `mailto:${trip.participants.map(encodeURIComponent).join(",")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  mailto.textContent = "Open email draft";
+  const calendar = document.createElement("button");
+  calendar.type = "button";
+  calendar.className = "secondary small";
+  calendar.textContent = "Download .ics fallback";
+  calendar.addEventListener("click", () => exportCalendar(trip));
+  actions.replaceChildren(mailto, calendar);
+}
+
+async function sendStaticConfirmation(trip) {
+  const payload = confirmationPayload(trip);
+  const configuredApi = String(emailDeliveryConfig.apiUrl || "").trim();
+  const localApi = ["localhost", "127.0.0.1"].includes(location.hostname)
+    ? "http://127.0.0.1:8000/api/trips/send-confirmation"
+    : "";
+  const endpoints = [
+    ["backend", configuredApi || localApi],
+    ["webhook", String(emailDeliveryConfig.webhookUrl || "").trim()],
+  ].filter(([, endpoint]) => endpoint);
+  for (const [kind, endpoint] of endpoints) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.detail || `HTTP ${response.status}`);
+      if (result.status === "sent" || kind === "webhook") {
+        emailDeliveryMessage = `Confirmation email sent to ${trip.participants.join(", ")}.`;
+        renderDashboardIfSelected(trip);
+        showToast(`Confirmation email sent via ${kind}.`);
+        return;
+      }
+      if (result.status === "previewed") {
+        showEmailDeliveryFallback(
+          trip,
+          "Email delivery is in demo/unconfigured mode; a preview was saved on the configured backend. No email was sent."
+        );
+        return;
+      }
+    } catch (error) {
+      console.warn(`${kind} confirmation delivery unavailable`, error);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  showEmailDeliveryFallback(
+    trip,
+    "No confirmation backend is configured or reachable. No email was sent; open an email draft or download the calendar fallback."
+  );
 }
 
 async function deriveCitiesAndZones(values) {

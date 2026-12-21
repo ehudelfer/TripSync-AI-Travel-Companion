@@ -10,13 +10,15 @@ from typing import Literal, Optional
 from urllib.parse import quote
 import httpx
 import pycountry
+from dotenv import load_dotenv
 from email_validator import EmailNotValidError, validate_email
-from fastapi import BackgroundTasks, Depends, FastAPI, Form, HTTPException, Query, Request
+from fastapi import BackgroundTasks, Body, Depends, FastAPI, Form, HTTPException, Query, Request
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -50,6 +52,7 @@ from travel_links import (
 
 
 ROOT = Path(__file__).resolve().parent
+load_dotenv(ROOT / ".env")
 logger = logging.getLogger(__name__)
 ACTIVITY_CATEGORIES = (
     "Accommodation", "Transportation", "Activity", "Admin", "Restaurant",
@@ -78,6 +81,18 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="TripSync", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "https://ehudelfer.github.io",
+        "http://127.0.0.1:8000",
+        "http://localhost:8000",
+        "http://127.0.0.1:8001",
+        "http://localhost:8001",
+    ],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Accept"],
+)
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 templates = Jinja2Templates(directory=ROOT / "templates")
 
@@ -255,10 +270,20 @@ def dispatch_creation_email(session_factory: sessionmaker, trip_id: int, dashboa
             if trip is None:
                 logger.warning("Trip %s was deleted before its confirmation email could be sent", trip_id)
                 return
-            status = deliver_trip_created(trip, dashboard_url)
-        logger.info("Trip %s creation email result: %s", trip_id, status)
-    except Exception:
-        logger.exception("Trip creation email failed for trip %s; the trip was already saved", trip_id)
+            recipients = json.loads(trip.participants_json or "[]")
+            status = deliver_trip_created(
+                trip, dashboard_url, recipients=recipients
+            )
+        logger.info(
+            "Trip %s creation email dispatch completed with status=%s recipients=%s",
+            trip_id, status, recipients,
+        )
+    except Exception as exc:
+        logger.error(
+            "Trip creation email failed for trip %s recipients=%s: %s",
+            trip_id, locals().get("recipients", []), exc,
+            exc_info=True,
+        )
 
 
 @app.post("/trips/{trip_id}/refresh-agents")
@@ -466,6 +491,63 @@ def api_lookup_trips_by_email(
     db: Session = Depends(get_db),
 ):
     return trip_lookup_response(email, db)
+
+
+@app.post("/api/trips/send-confirmation")
+def api_send_trip_confirmation(payload: dict = Body(...)):
+    raw_recipients = payload.get("recipients")
+    if not isinstance(raw_recipients, list) or not raw_recipients:
+        raise HTTPException(status_code=422, detail={
+            "field": "recipients",
+            "message": "At least one participant email is required",
+        })
+    recipients = []
+    for raw_email in raw_recipients:
+        try:
+            recipients.append(validate_email(
+                str(raw_email).strip(), check_deliverability=False
+            ).normalized)
+        except EmailNotValidError as exc:
+            raise HTTPException(status_code=422, detail={
+                "field": "recipients",
+                "message": "Enter valid participant email addresses",
+            }) from exc
+    try:
+        start_date_value = date.fromisoformat(str(payload.get("start_date", "")))
+        end_date_value = date.fromisoformat(str(payload.get("end_date", "")))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Valid trip dates are required") from exc
+    trip = Trip(
+        id=payload.get("id"),
+        title=" ".join(str(payload.get("title", "TripSync trip")).split())[:200],
+        destination=str(payload.get("destination", ""))[:200],
+        countries_json=json.dumps(payload.get("countries", [])),
+        cities_json=json.dumps(payload.get("cities", [])),
+        timezones_json=json.dumps(payload.get("timezones", [])),
+        start_date=start_date_value,
+        end_date=end_date_value,
+        timezone=str(payload.get("timezone") or "Etc/UTC"),
+        participants_json=json.dumps(recipients),
+    )
+    dashboard_url = str(payload.get("dashboard_url") or "").strip()
+    if not dashboard_url.startswith(("http://", "https://")):
+        raise HTTPException(status_code=422, detail="A valid dashboard URL is required")
+    try:
+        status = deliver_trip_created(trip, dashboard_url, recipients=recipients)
+        logger.info(
+            "Static trip confirmation request completed status=%s recipients=%s",
+            status, recipients,
+        )
+        return {"status": status, "recipients": recipients}
+    except Exception as exc:
+        logger.error(
+            "Static trip confirmation failed recipients=%s: %s",
+            recipients, exc, exc_info=True,
+        )
+        raise HTTPException(
+            status_code=502,
+            detail=f"Confirmation email could not be sent: {exc}",
+        ) from exc
 
 
 @app.get("/api/timezones")

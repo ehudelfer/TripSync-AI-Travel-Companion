@@ -15,14 +15,11 @@ from database import Activity, DayPlan, Trip
 
 
 logger = logging.getLogger(__name__)
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 
 def demo_mode() -> bool:
-    load_dotenv(Path(__file__).resolve().parent.parent / ".env")
-    value = os.getenv("DEMO_MODE", "true").strip().lower()
-    if value not in ("true", "false"):
-        raise ValueError("DEMO_MODE must be true or false")
-    return value == "true"
+    return os.getenv("DEMO_MODE", "true").strip().lower() == "true"
 
 
 def weather_demo_mode() -> bool:

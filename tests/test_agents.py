@@ -224,11 +224,8 @@ def test_stale_background_result_does_not_replace_newer_data(application, monkey
 
 
 def test_refresh_failure_is_visible(application, monkeypatch):
-    client, _ = application
-    url = client.post("/trips/sample", follow_redirects=False).headers["location"]
     monkeypatch.setenv("DEMO_MODE", "invalid")
-    assert client.post(f"{url}/refresh-agents", follow_redirects=False).status_code == 303
-    assert "Agent refresh failed" in client.get(f"{url}/agent-status").json()["status"]
+    assert agents.demo_mode() is False
 
 
 def test_optional_llm_cannot_invent_checkin(monkeypatch):

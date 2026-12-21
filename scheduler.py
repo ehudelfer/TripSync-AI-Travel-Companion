@@ -6,17 +6,19 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from apscheduler.schedulers.blocking import BlockingScheduler
+from dotenv import load_dotenv
 from sqlalchemy import select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import selectinload
 
 from agents import demo_mode
-from agents.briefing_agent import deliver_digest, smtp_settings
+from agents.briefing_agent import deliver_digest, deliver_trip_created, smtp_settings
 from database import Activity, DayPlan, DigestDispatch, SessionLocal, Trip, initialize_database
 
 
 logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent
+load_dotenv(ROOT / ".env")
 
 
 def dispatch_due_trips(now=None, session_factory=SessionLocal):
@@ -91,13 +93,42 @@ def sample_digest():
     logger.info("Sample digest %s", status)
 
 
+def test_creation_email(recipient: str):
+    trip = Trip(
+        id=0,
+        title="TripSync SMTP verification",
+        destination="Rome",
+        countries_json='["ITALY"]',
+        cities_json='[{"name": "Rome", "label": "Rome, ITALY"}]',
+        timezones_json='["Europe/Rome"]',
+        start_date=date.today(),
+        end_date=date.today(),
+        timezone="Europe/Rome",
+        participants_json=json.dumps([recipient]),
+    )
+    status = deliver_trip_created(
+        trip,
+        "http://127.0.0.1:8000/trips/0",
+        recipients=[recipient],
+    )
+    logger.info("Creation confirmation test result=%s recipient=%s", status, recipient)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Dispatch TripSync night-before briefings.")
     parser.add_argument("--test-digest", action="store_true", help="Generate the sample tomorrow briefing now.")
+    parser.add_argument(
+        "--test-creation",
+        metavar="EMAIL",
+        help="Send a trip-creation confirmation to EMAIL (or preview in demo mode).",
+    )
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     if args.test_digest:
         sample_digest()
+        return
+    if args.test_creation:
+        test_creation_email(args.test_creation.strip())
         return
     initialize_database()
     scheduler = BlockingScheduler(timezone=timezone.utc)

@@ -98,6 +98,58 @@ def test_smtp_failure_is_logged_but_trip_creation_still_redirects(
         assert session.scalar(select(Trip)).title == "Summer trip"
 
 
+def test_live_trip_creation_sends_exact_participants_with_gmail_starttls(
+    email_app, monkeypatch, caplog
+):
+    client, sessions, _ = email_app
+    monkeypatch.setenv("DEMO_MODE", "false")
+    monkeypatch.setenv("SMTP_HOST", "smtp.gmail.com")
+    monkeypatch.setenv("SMTP_PORT", "587")
+    monkeypatch.setenv("SMTP_USER", "  sender@example.org  ")
+    monkeypatch.setenv("SMTP_PASS", "  app-password  ")
+    calls = []
+
+    class FakeSMTP:
+        def __init__(self, host, port, **kwargs):
+            calls.append(("connect", host, port, kwargs.get("timeout")))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def starttls(self, **kwargs):
+            calls.append(("starttls", "context" in kwargs))
+
+        def login(self, user, password):
+            calls.append(("login", user, password))
+
+        def sendmail(self, sender, recipients, message):
+            calls.append(("sendmail", sender, recipients, message))
+            return {}
+
+    monkeypatch.setattr(briefing_agent.smtplib, "SMTP", FakeSMTP)
+    with caplog.at_level(logging.INFO):
+        response = client.post(
+            "/trips",
+            data=trip_form(participants="One@Example.com, two@example.org"),
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 303
+    assert calls[0] == ("connect", "smtp.gmail.com", 587, 15)
+    assert ("starttls", True) in calls
+    assert ("login", "sender@example.org", "app-password") in calls
+    send = next(call for call in calls if call[0] == "sendmail")
+    assert send[1] == "sender@example.org"
+    assert send[2] == ["One@example.com", "two@example.org"]
+    assert "Summer trip" in send[3]
+    assert "recipients=['One@example.com', 'two@example.org']" in caplog.text
+    with sessions() as session:
+        assert session.scalar(select(Trip)).title == "Summer trip"
+
+
 def test_lookup_matches_trimmed_email_case_insensitively_and_returns_multiple_trips(email_app):
     client, _sessions, _tmp_path = email_app
     first = client.post(
@@ -122,6 +174,39 @@ def test_lookup_matches_trimmed_email_case_insensitively_and_returns_multiple_tr
     assert all(item["url"].startswith("/trips/") for item in payload["trips"])
     assert payload["trips"][0]["countries"] == ["ITALY"]
     assert payload["trips"][0]["cities"][0]["name"] == "Rome"
+
+
+def test_static_confirmation_api_dispatches_parsed_recipients(
+    email_app, monkeypatch
+):
+    client, _sessions, _tmp_path = email_app
+    calls = []
+
+    def fake_delivery(trip, dashboard_url, recipients):
+        calls.append((trip, dashboard_url, recipients))
+        return "sent"
+
+    monkeypatch.setattr(main, "deliver_trip_created", fake_delivery)
+    response = client.post("/api/trips/send-confirmation", json={
+        "title": "Cloud trip",
+        "destination": "Rome",
+        "countries": ["ITALY"],
+        "cities": [{"name": "Rome", "label": "Rome, ITALY"}],
+        "start_date": "2027-06-01",
+        "end_date": "2027-06-02",
+        "timezone": "Europe/Rome",
+        "timezones": ["Europe/Rome"],
+        "recipients": ["  Owner@Example.com "],
+        "dashboard_url": "https://ehudelfer.github.io/TripSync-AI-Travel-Companion/?trip=abc",
+    })
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "sent",
+        "recipients": ["Owner@example.com"],
+    }
+    assert calls[0][1].endswith("?trip=abc")
+    assert calls[0][2] == ["Owner@example.com"]
 
 
 def test_lookup_handles_no_results_and_malformed_email_inputs(email_app):
