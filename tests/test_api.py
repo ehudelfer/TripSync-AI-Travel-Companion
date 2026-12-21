@@ -22,7 +22,7 @@ from database import (
     initialize_database,
 )
 from main import app, get_db
-from travel_links import directions_url
+from travel_links import directions_url, route_directions_url
 
 
 @pytest.fixture
@@ -52,16 +52,17 @@ def test_sample_trip_and_activity_crud(client):
     trip_url = response.headers["location"]
     page = browser.get(trip_url)
     assert page.status_code == 200
-    assert "Rome to Zurich" in page.text
-    assert "Rome" in page.text and "Zurich" in page.text
+    assert "Japan Winter Highlights: Tokyo, Mt. Fuji, Kyoto, Osaka &amp; Nara" in page.text
+    assert "Tokyo" in page.text and "Fujikawaguchiko" in page.text and "Nara" in page.text
     assert "Google Maps" in page.text and "Waze" in page.text
-    assert "mailto:alex@example.com" in page.text
-    assert "tel:+390648991199" in page.text
+    assert "mailto:traveler1@example.com" in page.text
+    assert "tel:+81332051111" in page.text
 
     with sessions() as db:
         trip = db.scalar(select(Trip))
-        assert json.loads(trip.countries_json) == ["ITALY", "SWITZERLAND"]
-        assert [day.country for day in trip.days] == ["ITALY", "ITALY", "SWITZERLAND"]
+        assert json.loads(trip.countries_json) == ["JAPAN"]
+        assert trip.currency == "JPY"
+        assert [day.country for day in trip.days] == ["JAPAN"] * 14
         day_id = trip.days[0].id
     base = f"{trip_url}/days/{day_id}/activities"
     values = {"time": "07:00", "title": "Breakfast", "category": "Activity", "location": "A & B"}
@@ -69,7 +70,7 @@ def test_sample_trip_and_activity_crud(client):
     with sessions() as db:
         activity_id = db.scalar(select(Activity).where(Activity.title == "Breakfast")).id
     page = browser.get(trip_url)
-    assert page.text.index("Breakfast") < page.text.index("Train from Fiumicino airport")
+    assert page.text.index("Breakfast") < page.text.index("Arrive at Haneda Airport (HND)")
     assert "A+%26+B" in page.text
 
     values["title"] = "Coffee stop"
@@ -99,7 +100,7 @@ def test_delete_trip_cascades_related_data_and_redirects_home(client):
     assert response.headers["location"] == "/"
     assert browser.get(trip_url).status_code == 404
     assert browser.get(f"/api/trips/{trip_id}/itinerary").status_code == 404
-    assert "Rome to Zurich" not in browser.get("/").text
+    assert "Japan Winter Highlights" not in browser.get("/").text
     with sessions() as db:
         assert db.get(Trip, trip_id) is None
         assert db.scalars(select(DayPlan)).all() == []
@@ -118,14 +119,15 @@ def test_itinerary_api_and_calendar_export(client):
     response = browser.get(f"/api/trips/{trip_id}/itinerary")
     assert response.status_code == 200
     payload = response.json()
-    assert payload["title"] == "Rome to Zurich"
-    assert [day["country"] for day in payload["days"]] == ["ITALY", "ITALY", "SWITZERLAND"]
-    hotel = payload["days"][0]["activities"][1]
-    assert hotel["phone"] == "+39 06 4899 1199"
+    assert payload["title"] == "Japan Winter Highlights: Tokyo, Mt. Fuji, Kyoto, Osaka & Nara"
+    assert [day["country"] for day in payload["days"]] == ["JAPAN"] * 14
+    assert payload["currency"] == "JPY" and payload["timezone"] == "Asia/Tokyo"
+    hotel = payload["days"][0]["activities"][2]
+    assert hotel["phone"] == "+81 3 3205 1111"
     assert "google.com/maps" in hotel["google_maps_url"] and "waze.com" in hotel["waze_url"]
-    assert payload["expenses"][0]["amount"] == "28.00"
+    assert payload["expenses"][0]["amount"] == "5000.00"
     calendar = browser.get(f"{trip_url}/export.ics")
-    assert len(Calendar.from_ical(calendar.content).walk("VEVENT")) == 9
+    assert len(Calendar.from_ical(calendar.content).walk("VEVENT")) == 61
     assert browser.get("/api/trips/99999/itinerary").status_code == 404
 
 
@@ -134,26 +136,26 @@ def test_expenses_group_currencies_and_validate_dates(client):
     trip_url = browser.post("/trips/sample", follow_redirects=False).headers["location"]
     base = f"{trip_url}/expenses"
     values = {
-        "day_date": "2027-05-15", "title": "Coffee", "amount": "5.25",
+        "day_date": "2026-12-02", "title": "Coffee", "amount": "5.25",
         "currency": "eur", "category": "Food", "paid_by": "Sam",
     }
     assert browser.post(base, data=values).status_code == 200
     values.update(title="Dollar snack", amount="3.00", currency="USD")
     assert browser.post(base, data=values).status_code == 200
     page = browser.get(trip_url)
-    assert "EUR 47.75" in page.text
+    assert "EUR 5.25" in page.text
     assert "USD 3.00" in page.text
     with sessions() as db:
         expense_id = db.scalar(select(Expense).where(Expense.title == "Coffee")).id
     values.update(title="Coffee", currency="EUR", amount="7.50")
     assert browser.post(f"{base}/{expense_id}/edit", data=values).status_code == 200
-    assert "EUR 50.00" in browser.get(trip_url).text
-    values["day_date"] = "2027-05-17"
+    assert "EUR 7.50" in browser.get(trip_url).text
+    values["day_date"] = "2026-12-15"
     assert browser.post(base, data=values).status_code == 422
-    values.update(day_date="2027-05-15", amount="-1")
+    values.update(day_date="2026-12-02", amount="-1")
     assert browser.post(base, data=values).status_code == 422
     assert browser.post(f"{base}/{expense_id}/delete").status_code == 200
-    assert "EUR 42.50" in browser.get(trip_url).text
+    assert "EUR 7.50" not in browser.get(trip_url).text
 
 
 def test_created_trip_opens_dashboard_and_supports_typed_item_crud(client):
@@ -399,6 +401,47 @@ def test_navigation_directions_are_encoded_and_provider_specific():
     assert "origin=Roma+Termini" in google and "destination=Vatican+Museums%2C+Rome" in google
     assert "from=Roma+Termini" in waze and "to=Vatican+Museums%2C+Rome" in waze
     assert directions_url("", "Rome", "google") == ""
+
+
+def test_multi_stop_route_url_and_empty_or_single_route_handling():
+    assert route_directions_url([]) == ""
+    assert route_directions_url(["41.9,12.5"]) == ""
+    url = route_directions_url([
+        "41.9000,12.5000",
+        "41.9022,12.5030",
+        "41.9060,12.5100",
+    ])
+    assert url.startswith("https://www.google.com/maps/dir/?api=1")
+    assert "origin=41.9000%2C12.5000" in url
+    assert "destination=41.9060%2C12.5100" in url
+    assert "waypoints=41.9022%2C12.5030" in url
+    assert "travelmode=walking" in url
+
+
+def test_daily_route_stops_are_chronological_with_manual_order_ties(client):
+    browser, sessions = client
+    trip_url = browser.post("/trips", data={
+        "title": "Mapped day", "destination": "Rome", "countries": ["ITALY"],
+        "start_date": "2027-06-01", "end_date": "2027-06-01",
+    }, follow_redirects=False).headers["location"]
+    with sessions() as db:
+        day_id = db.scalar(select(DayPlan.id))
+    endpoint = f"{trip_url}/days/{day_id}/items"
+    for title, time_value, lat, lon in (
+        ("Lunch", "12:00", "41.90", "12.50"),
+        ("Hotel", "09:00", "41.80", "12.40"),
+        ("Museum", "09:00", "41.85", "12.45"),
+    ):
+        assert browser.post(endpoint, data={
+            "title": title, "time": time_value, "location": title,
+            "latitude": lat, "longitude": lon,
+        }).status_code == 200
+    page = browser.get(trip_url).text
+    route_start = page.index("data-daily-route")
+    route_html = page[route_start:page.index("</section>", route_start)]
+    assert route_html.index("Hotel") < route_html.index("Museum") < route_html.index("Lunch")
+    assert "Open full route in Google Maps" in route_html
+    assert "data-route-map" in route_html
 
 
 def test_create_trip_validation_and_resource_ownership(client):

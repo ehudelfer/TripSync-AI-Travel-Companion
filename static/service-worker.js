@@ -1,4 +1,4 @@
-const SHELL_CACHE = "tripsync-shell-v13";
+const SHELL_CACHE = "tripsync-shell-v15";
 const PAGE_CACHE = "tripsync-pages-v2";
 const MAX_SNAPSHOTS = 20;
 const SCOPE_PATH = new URL(self.registration.scope).pathname.replace(/\/$/, "");
@@ -13,6 +13,7 @@ const SHELL_ASSETS = [
   appUrl("/static/icon-192.png"),
   appUrl("/static/icon-512.png"),
   appUrl("/static/offline.html"),
+  appUrl("/sample_data/sample_trip.json"),
 ];
 
 self.addEventListener("install", (event) => {

@@ -80,6 +80,89 @@ function cloudTripUrl(trip, staticMode = false) {
   return `${PUBLIC_APP_URL}?${new URLSearchParams({ trip: String(trip.cloud_id || trip.id) })}`;
 }
 
+const dailyRouteMaps = new Map();
+
+function initializeDailyRouteMaps() {
+  document.querySelectorAll("[data-daily-route]").forEach((container) => {
+    if (dailyRouteMaps.has(container)) return;
+    let route;
+    try {
+      route = JSON.parse(container.dataset.route || "{}");
+    } catch (error) {
+      console.warn("Could not read daily route data", error);
+      return;
+    }
+    const mapElement = container.querySelector("[data-route-map]");
+    const status = container.querySelector("[data-route-status]");
+    if (!mapElement || !route.stops?.length) return;
+    if (!window.L) {
+      if (status) status.textContent = "Map unavailable. The ordered route remains available above.";
+      return;
+    }
+    const map = window.L.map(mapElement, { scrollWheelZoom: false });
+    const points = route.stops.map((stop) => [stop.lat, stop.lon]);
+    const tiles = window.L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    });
+    let tileFailed = false;
+    tiles.on("tileerror", () => {
+      tileFailed = true;
+      if (status) status.textContent = "Map tiles are unavailable. Follow the ordered route above or open Google Maps.";
+    });
+    tiles.addTo(map);
+    route.stops.forEach((stop, index) => {
+      const marker = window.L.marker([stop.lat, stop.lon], {
+        icon: window.L.divIcon({
+          className: "route-marker",
+          html: `<span>${index + 1}</span>`,
+          iconSize: [30, 30],
+          iconAnchor: [15, 30],
+        }),
+      }).addTo(map);
+      const popup = document.createElement("div");
+      popup.className = "route-popup";
+      const heading = document.createElement("strong");
+      heading.textContent = `${index + 1}. ${stop.time} · ${stop.title}`;
+      const place = document.createElement("p");
+      place.textContent = stop.address || stop.location || "Pinned location";
+      const links = document.createElement("p");
+      [["Google Maps ↗", stop.google_url], ["Waze ↗", stop.waze_url]].forEach(([label, href]) => {
+        const link = document.createElement("a");
+        link.href = href;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = label;
+        links.append(link);
+      });
+      popup.append(heading, place, links);
+      marker.bindPopup(popup);
+    });
+    if (points.length > 1) {
+      window.L.polyline(points, { color: "#c97855", weight: 4, opacity: 0.9 }).addTo(map);
+      map.fitBounds(window.L.latLngBounds(points), { padding: [28, 28], maxZoom: 15 });
+    } else {
+      map.setView(points[0], 14);
+    }
+    if (!navigator.onLine && status) {
+      status.textContent = "Offline — map tiles may be unavailable; the ordered route remains above.";
+    }
+    requestAnimationFrame(() => map.invalidateSize());
+    dailyRouteMaps.set(container, { map, status, tileFailed: () => tileFailed });
+  });
+}
+
+window.addEventListener("load", initializeDailyRouteMaps);
+document.addEventListener("toggle", (event) => {
+  if (!event.target.open) return;
+  requestAnimationFrame(() => {
+    initializeDailyRouteMaps();
+    event.target.closest(".day-card")?.querySelectorAll("[data-daily-route]").forEach((container) => {
+      dailyRouteMaps.get(container)?.map.invalidateSize();
+    });
+  });
+}, true);
+
 function appendCloudTripCard(container, trip, staticMode = false) {
   const card = document.createElement("a");
   card.className = "trip-link cloud-trip-link";

@@ -58,11 +58,11 @@ def test_digest_preview_is_chronological_escaped_and_avoids_demo_contacts(applic
     html = preview.read_text(encoding="utf-8")
     assert "&lt;script&gt;unsafe&lt;/script&gt;" in html
     assert "<script>unsafe</script>" not in html
-    assert html.index("10:00") < html.index("12:00") < html.index("15:00")
+    assert html.index("09:30") < html.index("11:15") < html.index("13:00")
     assert day.weather_summary in html and day.packing_tip in html
-    assert "Google Maps" in html and "Waze" in html and "tel:+390648991199" in html
+    assert "Google Maps" in html and "Waze" in html and "tel:+81332051111" in html
     assert "tel:+12025550100" not in html and "Example+Street" not in html
-    assert "DEMO-ROME-01" in html
+    assert "DEMO-TYO-1201" in html
 
 
 def test_missing_smtp_configuration_previews_even_in_live_mode(application, tmp_path, monkeypatch):
@@ -115,8 +115,8 @@ def test_smtp_delivery_is_encrypted_and_reaches_participants(application, monkey
     assert any(call[0] == "starttls" for call in calls) == (port == 587)
     sent = next(call for call in calls if call[0] == "send")
     assert sent[1] == "sender@example.org"
-    assert sent[2] == ["alex@example.com", "sam@example.com"]
-    assert "Hotel Artemide" in sent[3]
+    assert sent[2] == ["traveler1@example.com", "traveler2@example.com"]
+    assert "Shinjuku Prince Hotel" in sent[3]
 
 
 def test_calendar_export_round_trips_real_schedule_and_timezone(application):
@@ -128,12 +128,12 @@ def test_calendar_export_round_trips_real_schedule_and_timezone(application):
     assert response.headers["cache-control"] == "no-store"
     calendar = Calendar.from_ical(response.content)
     events = calendar.walk("VEVENT")
-    assert len(events) == sum(len(day.activities) for day in trip.days) == 9
+    assert len(events) == sum(len(day.activities) for day in trip.days) == 61
     assert calendar.walk("VTIMEZONE")
-    assert events[0].decoded("dtstart").isoformat() == "2027-05-14T10:00:00+02:00"
-    assert events[0]["dtstart"].params["TZID"] == "Europe/Rome"
-    assert str(events[0]["SUMMARY"]) == "Train from Fiumicino airport"
-    assert len({str(event["UID"]) for event in events}) == 9
+    assert events[0].decoded("dtstart").isoformat() == "2026-12-01T09:30:00+09:00"
+    assert events[0]["dtstart"].params["TZID"] == "Asia/Tokyo"
+    assert str(events[0]["SUMMARY"]) == "Arrive at Haneda Airport (HND)"
+    assert len({str(event["UID"]) for event in events}) == 61
     assert all(UUID(str(event["UID"]).split("@")[0]).version == 4 for event in events)
     assert client.get("/trips/99999/export.ics").status_code == 404
     assert "Download calendar (.ics)" in client.get(url).text
@@ -228,10 +228,11 @@ def test_sample_test_digest_uses_tomorrow_and_never_targets_sample_addresses(tmp
     monkeypatch.setattr(briefing_agent, "PREVIEW_PATH", path)
     scheduler.sample_digest()
     html = path.read_text(encoding="utf-8")
-    assert "Sample: Rome to Zurich" in html and "Hotel Artemide" in html
-    tomorrow = datetime.now(ZoneInfo("Europe/Rome")).date().toordinal() + 1
+    assert "Sample: Japan Winter Highlights: Tokyo, Mt. Fuji, Kyoto, Osaka &amp; Nara" in html
+    assert "Shinjuku Prince Hotel" in html
+    tomorrow = datetime.now(ZoneInfo("Asia/Tokyo")).date().toordinal() + 1
     assert date.fromordinal(tomorrow).strftime("%A, %d %B %Y") in html
-    assert "alex@example.com" not in html and "sam@example.com" not in html
+    assert "traveler1@example.com" not in html and "traveler2@example.com" not in html
 
 
 def test_live_sample_digest_targets_only_configured_sender(monkeypatch):
@@ -260,4 +261,4 @@ def test_test_digest_cli_runs_in_demo_mode(tmp_path):
         cwd=str(script.parent), env=env, capture_output=True, text=True, timeout=120,
     )
     assert result.returncode == 0, result.stderr
-    assert "Sample: Rome to Zurich" in preview.read_text(encoding="utf-8")
+    assert "Sample: Japan Winter Highlights" in preview.read_text(encoding="utf-8")

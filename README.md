@@ -24,7 +24,7 @@ Trip planning, background enrichment, SMTP briefings, calendar export, Firebase 
 - **Calendar and email coordination:** Download a portable `.ics` itinerary for calendar import, receive a trip-creation confirmation, and send scheduled SMTP email briefings. Direct Google Calendar synchronization is planned.
 - **Mobile installation and offline viewing:** Install the PWA on supported devices and read recently opened itineraries without a connection.
 - **Shared cloud trips:** The local dashboard publishes full itinerary snapshots to Firebase Realtime Database, while the repository-root GitHub Pages frontend creates, retrieves, renames, and removes trips in the same `trips/{id}` namespace.
-- **Sample trip:** Load a deterministic three-day Rome and Zurich itinerary without API keys. Weather and advice in the sample are illustrative, not live forecasts.
+- **Sample trip:** Load a deterministic 14-day Japan winter itinerary covering Tokyo, Mt. Fuji, Kyoto, Osaka, and Nara without API keys. Weather, bookings, and prices are illustrative and should be reconfirmed before travel.
 
 ## Autonomous background agents
 

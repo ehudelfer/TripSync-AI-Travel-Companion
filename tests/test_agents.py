@@ -350,11 +350,11 @@ def test_user_edited_contact_and_confirmation_survive_refresh(application):
     client, sessions = application
     url = client.post("/trips/sample", follow_redirects=False).headers["location"]
     with sessions() as session:
-        hotel = session.scalar(select(Activity).where(Activity.location == "Hotel Artemide"))
+        hotel = session.scalar(select(Activity).where(Activity.location == "Shinjuku Prince Hotel"))
         day_id, activity_id = hotel.day_id, hotel.id
     response = client.post(f"{url}/days/{day_id}/activities/{activity_id}/edit", data={
         "time": "12:00", "title": "My hotel", "category": "Accommodation",
-        "location": "Hotel Artemide", "address": "My edited address", "phone": "+39 555 123",
+        "location": "Shinjuku Prince Hotel", "address": "My edited address", "phone": "+81 555 123",
         "website": "https://manual.example.com",
         "confirmation_code": "USER-BOOKING", "notes": "My notes",
     }, follow_redirects=False)
@@ -363,7 +363,7 @@ def test_user_edited_contact_and_confirmation_survive_refresh(application):
     with sessions() as session:
         hotel = session.get(Activity, activity_id)
         assert (hotel.address, hotel.phone, hotel.website, hotel.confirmation_code, hotel.notes) == (
-            "My edited address", "+39 555 123", "https://manual.example.com",
+            "My edited address", "+81 555 123", "https://manual.example.com",
             "USER-BOOKING", "My notes",
         )
         assert hotel.enrichment_source in ("Demo", "Offline demo")
@@ -418,20 +418,19 @@ def test_live_multi_country_refresh_uses_each_day_location(application, monkeypa
             name, code = request.url.params["name"], request.url.params["countryCode"]
             queries.append((name, code))
             return httpx.Response(200, json={"results": [{
-                "name": name, "country_code": code, "latitude": 1 if code == "IT" else 2, "longitude": 3,
+                "name": name, "country_code": code, "latitude": 35, "longitude": 139,
             }]})
         if request.url.host == "api.open-meteo.com":
-            low = 8 if request.url.params["latitude"] == "1" else 2
+            low = 5
             return httpx.Response(200, json={"daily": {
-                "time": ["2027-05-14", "2027-05-15", "2027-05-16"],
-                "temperature_2m_min": [low] * 3, "temperature_2m_max": [low + 10] * 3,
-                "precipitation_probability_max": [0] * 3, "wind_speed_10m_max": [10] * 3,
+                "time": [f"2026-12-{day:02d}" for day in range(1, 15)],
+                "temperature_2m_min": [low] * 14, "temperature_2m_max": [low + 10] * 14,
+                "precipitation_probability_max": [0] * 14, "wind_speed_10m_max": [10] * 14,
             }})
         if request.url.host == "en.wikipedia.org":
             city = request.url.path.rsplit("/", 1)[-1]
-            country = "Italy" if city == "Rome" else "Switzerland"
             return httpx.Response(200, json={
-                "title": city, "extract": f"{city} is in {country}. It is historic. Visitors enjoy museums.",
+                "title": city, "extract": f"{city} is in Japan. It is historic. Visitors enjoy local culture.",
                 "content_urls": {"desktop": {"page": f"https://en.wikipedia.org/wiki/{city}"}},
             })
         raise AssertionError(str(request.url))
@@ -444,12 +443,12 @@ def test_live_multi_country_refresh_uses_each_day_location(application, monkeypa
     url = client.post("/trips/sample", follow_redirects=False).headers["location"]
     with sessions() as session:
         trip = session.get(Trip, int(url.rsplit("/", 1)[-1]))
-        rome, _, zurich = trip.days
-        assert "8–18°C" in rome.weather_summary
-        assert "2–12°C" in zurich.weather_summary
-        assert "Rome is in Italy" in rome.destination_brief
-        assert "Zurich is in Switzerland" in zurich.destination_brief
-    assert set(queries) == {("Rome", "IT"), ("Zurich", "CH")}
+        assert all("5–15°C" in day.weather_summary for day in trip.days)
+        assert all("is in Japan" in day.destination_brief for day in trip.days)
+    assert set(queries) == {
+        ("Tokyo", "JP"), ("Fujikawaguchiko", "JP"), ("Kyoto", "JP"),
+        ("Osaka", "JP"),
+    }
 
 
 def test_background_rate_limits_complete_with_safe_fallback(application, monkeypatch):

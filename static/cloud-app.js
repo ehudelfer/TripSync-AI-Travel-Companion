@@ -183,7 +183,13 @@ function normalizeTrip(raw) {
   trip.days = Array.isArray(trip.days) ? trip.days : [];
   trip.days.forEach((day) => {
     day.id = day.id || id();
-    day.cities = Array.isArray(day.cities) ? day.cities : [];
+    day.name = day.name || day.theme || "";
+    day.cities = Array.isArray(day.cities) ? day.cities.map((city) => (
+      typeof city === "string"
+        ? trip.cities.find((candidate) => normalized(candidate.name) === normalized(city))
+          || { name: city, label: city, country: trip.countries[0] || "", country_code: "JP" }
+        : city
+    )) : [];
     day.activities = Array.isArray(day.activities) ? day.activities : [];
     day.activities.forEach((activity) => {
       activity.id = activity.id || id();
@@ -260,6 +266,31 @@ function countryOptions(selected = "") {
 
 function itemTypeOptions(selected = "activity") {
   return ITEM_TYPES.map((type) => `<option value="${type}"${type === selected ? " selected" : ""}>${type[0].toUpperCase()}${type.slice(1)}</option>`).join("");
+}
+
+function chronologicalRouteStops(activities) {
+  return [...activities]
+    .filter((activity) => activity.lat != null && activity.lon != null)
+    .sort((left, right) => (
+      Number(left.is_timed === false) - Number(right.is_timed === false)
+      || String(left.is_timed === false ? "99:99" : left.time || "99:99").localeCompare(
+        String(right.is_timed === false ? "99:99" : right.time || "99:99")
+      )
+      || Number(left.sort_order || 0) - Number(right.sort_order || 0)
+    ));
+}
+
+function fullGoogleRouteUrl(stops) {
+  if (stops.length < 2) return "";
+  const coordinates = stops.map((stop) => `${stop.lat},${stop.lon}`);
+  const params = new URLSearchParams({
+    api: "1",
+    origin: coordinates[0],
+    destination: coordinates.at(-1),
+    travelmode: "walking",
+  });
+  if (coordinates.length > 2) params.set("waypoints", coordinates.slice(1, -1).join("|"));
+  return `https://www.google.com/maps/dir/?${params}`;
 }
 
 function expenseCategoryOptions(selected = "Food") {
@@ -389,11 +420,14 @@ function renderDashboard(trip) {
   updateSyncStatus();
   wireDestinationEditor(trip);
   wirePlaceAutocompletes();
+  initializeCloudRouteMaps();
 }
 
 function renderDay(trip, day, index) {
   const date = new Date(`${day.date}T12:00:00`);
   const activities = [...(day.activities || [])].sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+  const routeStops = chronologicalRouteStops(activities);
+  const googleRouteUrl = fullGoogleRouteUrl(routeStops);
   const dayExpenses = (trip.expenses || []).filter((expense) => expense.day_date === day.date);
   const dailyTotals = totals(dayExpenses, "currency");
   const projected = activities.filter((item) => Number(item.projected_amount) > 0);
@@ -433,6 +467,12 @@ function renderDay(trip, day, index) {
           <details class="nested"><summary>Add expense</summary>${expenseForm(trip, day)}</details>
         </div></details>
       </div>
+      <section class="daily-route" data-daily-route data-day-id="${escapeHtml(day.id)}">
+        <div class="daily-route-heading"><div><p class="eyebrow">TODAY'S ROUTE</p><h3>Daily route map</h3></div>${googleRouteUrl ? `<a class="button-link route-button" href="${escapeHtml(googleRouteUrl)}" target="_blank" rel="noopener noreferrer">Open full route in Google Maps ↗</a>` : ""}</div>
+        ${routeStops.length
+          ? `<ol class="route-strip">${routeStops.map((stop, position) => `<li><span>${position + 1}</span><strong>${escapeHtml(stop.is_timed === false ? "Any time" : stop.time || "Any time")}</strong> ${escapeHtml(stop.title)}</li>`).join("")}</ol><div class="route-map" data-route-map role="region" aria-label="Chronological route map for ${escapeHtml(day.date)}"></div><p class="helper route-map-status" data-route-status></p>`
+          : '<p class="route-placeholder">Add locations or GPS pins to see your daily route map.</p>'}
+      </section>
     </article>`;
 }
 
@@ -448,6 +488,85 @@ function renderActivityGroup(trip, day, type, activities) {
       <div class="item-actions"><button class="secondary small icon-button" type="button" data-move-item="${escapeHtml(activity.id)}" data-direction="-1">↑</button><button class="secondary small icon-button" type="button" data-move-item="${escapeHtml(activity.id)}" data-direction="1">↓</button></div>
       <details class="nested"><summary>Edit</summary>${activityForm(trip, day, activity)}<button class="danger" type="button" data-delete-item="${escapeHtml(activity.id)}">Delete item</button></details></div>`).join("") || `<p class="muted empty-state">No ${escapeHtml(type)} items yet.</p>`}`;
 }
+
+const cloudRouteMaps = new Map();
+
+function initializeCloudRouteMaps() {
+  const trip = selectedTrip();
+  if (!trip) return;
+  root.querySelectorAll("[data-daily-route]").forEach((container) => {
+    if (cloudRouteMaps.has(container)) return;
+    const day = trip.days.find((item) => String(item.id) === container.dataset.dayId);
+    const stops = chronologicalRouteStops(day?.activities || []);
+    const mapElement = container.querySelector("[data-route-map]");
+    const status = container.querySelector("[data-route-status]");
+    if (!mapElement || !stops.length) return;
+    if (!window.L) {
+      if (status) status.textContent = "Map unavailable. The ordered route remains available above.";
+      return;
+    }
+    const map = window.L.map(mapElement, { scrollWheelZoom: false });
+    const points = stops.map((stop) => [Number(stop.lat), Number(stop.lon)]);
+    const tiles = window.L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    }).addTo(map);
+    tiles.on("tileerror", () => {
+      if (status) status.textContent = "Map tiles are unavailable. Follow the ordered route above or open Google Maps.";
+    });
+    stops.forEach((stop, index) => {
+      const marker = window.L.marker(points[index], {
+        icon: window.L.divIcon({
+          className: "route-marker",
+          html: `<span>${index + 1}</span>`,
+          iconSize: [30, 30],
+          iconAnchor: [15, 30],
+        }),
+      }).addTo(map);
+      const popup = document.createElement("div");
+      const heading = document.createElement("strong");
+      heading.textContent = `${index + 1}. ${stop.is_timed === false ? "Any time" : stop.time || "Any time"} · ${stop.title}`;
+      const detail = document.createElement("p");
+      detail.textContent = stop.address || stop.location || "Pinned location";
+      const links = document.createElement("p");
+      const location = `${stop.lat},${stop.lon}`;
+      [
+        ["Google Maps ↗", `https://www.google.com/maps/search/?${new URLSearchParams({ api: "1", query: location })}`],
+        ["Waze ↗", `https://waze.com/ul?${new URLSearchParams({ q: location, navigate: "yes" })}`],
+      ].forEach(([label, href]) => {
+        const link = document.createElement("a");
+        link.href = href;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = label;
+        links.append(link);
+      });
+      popup.append(heading, detail, links);
+      marker.bindPopup(popup);
+    });
+    if (points.length > 1) {
+      window.L.polyline(points, { color: "#c97855", weight: 4, opacity: 0.9 }).addTo(map);
+      map.fitBounds(window.L.latLngBounds(points), { padding: [28, 28], maxZoom: 15 });
+    } else {
+      map.setView(points[0], 14);
+    }
+    if (!navigator.onLine && status) {
+      status.textContent = "Offline — map tiles may be unavailable; the ordered route remains above.";
+    }
+    requestAnimationFrame(() => map.invalidateSize());
+    cloudRouteMaps.set(container, map);
+  });
+}
+
+root.addEventListener("toggle", (event) => {
+  if (!event.target.open) return;
+  requestAnimationFrame(() => {
+    initializeCloudRouteMaps();
+    event.target.closest(".day-card")?.querySelectorAll("[data-daily-route]").forEach((container) => {
+      cloudRouteMaps.get(container)?.invalidateSize();
+    });
+  });
+}, true);
 
 function activityForm(trip, day, activity = null) {
   const value = activity || {};
@@ -1278,28 +1397,20 @@ function wirePlaceAutocompletes() {
 root.addEventListener("click", async (event) => {
   if (event.target.closest("[data-load-sample]")) {
     const tripRef = push(ref(database, "trips"));
+    let sample;
+    try {
+      const response = await fetch("./sample_data/sample_trip.json", { cache: "no-cache" });
+      if (!response.ok) throw new Error(`Sample HTTP ${response.status}`);
+      sample = await response.json();
+    } catch (error) {
+      showToast("The sample itinerary is unavailable. Reconnect and try again.");
+      console.error("Could not load sample itinerary", error);
+      return;
+    }
     const trip = normalizeTrip({
+      ...sample,
       id: tripRef.key,
       cloud_id: tripRef.key,
-      title: "Rome to Zurich",
-      destination: "Rome · Zurich",
-      countries: ["ITALY", "SWITZERLAND"],
-      currency: "EUR",
-      cities: [
-        { name: "Rome", label: "Rome, ITALY", country: "ITALY", country_code: "IT", timezone: "Europe/Rome" },
-        { name: "Zurich", label: "Zurich, SWITZERLAND", country: "SWITZERLAND", country_code: "CH", timezone: "Europe/Zurich" },
-      ],
-      start_date: "2027-05-14",
-      end_date: "2027-05-16",
-      timezone: "Europe/Rome",
-      timezones: ["Europe/Rome", "Europe/Zurich"],
-      participants: ["alex@example.com", "sam@example.com"],
-      days: [
-        { id: id(), date: "2027-05-14", city: "Rome", country: "ITALY", cities: [{ name: "Rome", label: "Rome, ITALY" }], name: "Arrival in Rome", activities: [], weather_summary: "Demo: 21–26°C, mild" },
-        { id: id(), date: "2027-05-15", city: "Rome", country: "ITALY", cities: [{ name: "Rome", label: "Rome, ITALY" }], name: "Ancient Rome", activities: [], weather_summary: "Demo: clear" },
-        { id: id(), date: "2027-05-16", city: "Zurich", country: "SWITZERLAND", cities: [{ name: "Zurich", label: "Zurich, SWITZERLAND" }], name: "Lakeside Zurich", activities: [], weather_summary: "Demo: 15–21°C" },
-      ],
-      expenses: [],
       source: "github-pages",
       updatedAt: new Date().toISOString(),
     });

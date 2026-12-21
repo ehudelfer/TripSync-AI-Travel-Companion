@@ -41,7 +41,8 @@ def test_manifest_icons_and_service_worker_are_served():
         assert "javascript" in worker.headers["content-type"]
         assert worker.headers["service-worker-allowed"] == "/"
         assert worker.headers["cache-control"] == "no-cache"
-        assert 'tripsync-shell-v13' in worker.text
+        assert 'tripsync-shell-v15' in worker.text
+        assert "/sample_data/sample_trip.json" in worker.text
         assert "registration.scope" in worker.text
         assert "await fetch(request)" in worker.text
     finally:
@@ -141,3 +142,48 @@ def test_gps_location_option_and_fallback_are_present_on_all_frontends():
         assert "Locating..." in script
     assert "/api/geo/reverse" in local
     assert "nominatim.openstreetmap.org/reverse" in cloud
+
+
+def test_daily_route_maps_are_present_on_local_and_static_frontends():
+    repository = Path(__file__).resolve().parent.parent
+    template = (repository / "templates" / "index.html").read_text(encoding="utf-8")
+    local = (repository / "static" / "app.js").read_text(encoding="utf-8")
+    cloud = (repository / "static" / "cloud-app.js").read_text(encoding="utf-8")
+    index = (repository / "index.html").read_text(encoding="utf-8")
+
+    for page in (template, index):
+        assert "leaflet@1.9.4" in page
+    for script in (local, cloud):
+        assert "fitBounds" in script
+        assert "polyline" in script
+        assert "setView(points[0], 14)" in script
+        assert "Open full route in Google Maps" in script or "Open full route in Google Maps" in template
+        assert "route-map-status" in script or "route-map-status" in template
+        assert "invalidateSize" in script
+    assert "data-daily-route" in template
+    assert "data-daily-route" in cloud
+    assert "Add locations or GPS pins to see your daily route map." in template
+    assert "Add locations or GPS pins to see your daily route map." in cloud
+
+
+def test_static_sample_uses_shared_japan_itinerary():
+    repository = Path(__file__).resolve().parent.parent
+    sample = __import__("json").loads(
+        (repository / "sample_data" / "sample_trip.json").read_text(encoding="utf-8")
+    )
+    cloud = (repository / "static" / "cloud-app.js").read_text(encoding="utf-8")
+
+    assert sample["title"] == "Japan Winter Highlights: Tokyo, Mt. Fuji, Kyoto, Osaka & Nara"
+    assert len(sample["days"]) == 14
+    assert sample["countries"] == ["JAPAN"]
+    assert sample["currency"] == "JPY" and sample["timezone"] == "Asia/Tokyo"
+    assert sample["days"][9]["cities"] == ["Osaka", "Nara"]
+    assert all(
+        activity["latitude"] is not None and activity["longitude"] is not None
+        for day in sample["days"] for activity in day["activities"]
+    )
+    assert {activity["item_type"] for day in sample["days"] for activity in day["activities"]} >= {
+        "transit", "accommodation", "attraction", "dining", "activity", "ticket", "shopping",
+    }
+    assert "./sample_data/sample_trip.json" in cloud
+    assert "Rome to Zurich" not in cloud

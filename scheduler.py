@@ -94,16 +94,19 @@ def sample_digest():
 
 
 def test_creation_email(recipient: str):
+    with (ROOT / "sample_data" / "sample_trip.json").open(encoding="utf-8") as file:
+        sample = json.load(file)
     trip = Trip(
         id=0,
-        title="TripSync SMTP verification",
-        destination="Rome",
-        countries_json='["ITALY"]',
-        cities_json='[{"name": "Rome", "label": "Rome, ITALY"}]',
-        timezones_json='["Europe/Rome"]',
-        start_date=date.today(),
-        end_date=date.today(),
-        timezone="Europe/Rome",
+        title="TripSync SMTP verification: " + sample["title"],
+        destination=sample["destination"],
+        countries_json=json.dumps(sample["countries"]),
+        cities_json=json.dumps(sample["cities"]),
+        timezones_json=json.dumps(sample["timezones"]),
+        start_date=date.fromisoformat(sample["start_date"]),
+        end_date=date.fromisoformat(sample["end_date"]),
+        timezone=sample["timezone"],
+        currency=sample["currency"],
         participants_json=json.dumps([recipient]),
     )
     status = deliver_trip_created(

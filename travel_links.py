@@ -20,6 +20,21 @@ def directions_url(origin: str, destination: str, provider: str) -> str:
     })
 
 
+def route_directions_url(locations: list[str], travelmode: str = "walking") -> str:
+    locations = [location for location in locations if location]
+    if len(locations) < 2:
+        return ""
+    params = {
+        "api": 1,
+        "origin": locations[0],
+        "destination": locations[-1],
+        "travelmode": travelmode if travelmode in ("walking", "driving") else "walking",
+    }
+    if len(locations) > 2:
+        params["waypoints"] = "|".join(locations[1:-1])
+    return "https://www.google.com/maps/dir/?" + urlencode(params)
+
+
 def phone_url(phone: str) -> str:
     if not phone or not re.fullmatch(r"\+?[0-9 ().-]+", phone.strip()) or not re.search(r"[0-9]", phone):
         return ""

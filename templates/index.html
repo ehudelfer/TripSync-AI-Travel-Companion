@@ -86,6 +86,8 @@
   <link rel="manifest" href="{{ url_for('static', path='manifest.json') }}">
   <link rel="apple-touch-icon" href="{{ url_for('static', path='icon-192.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', path='styles.css') }}">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="" defer></script>
   <script src="{{ url_for('static', path='app.js') }}" defer></script>
 </head>
 <body{% if trip %} data-local-trip-id="{{ trip.id }}"{% endif %}>
@@ -102,7 +104,7 @@
     <h1>More memories.<br><em>Less planning.</em></h1>
     <p>All the little details of your trip, together in one calm place.</p>
     <form action="/trips/sample" method="post"><button type="submit">Load Sample Trip <span aria-hidden="true">→</span></button></form>
-    <p class="helper">Take a look around with a three-day Italy and Switzerland escape.</p>
+    <p class="helper">Take a look around with a 14-day Japan winter highlights itinerary.</p>
   </section>
   <section class="home-grid">
     <div class="panel">
@@ -250,6 +252,15 @@
           <details class="nested"><summary>Add expense</summary><form action="/trips/{{ trip.id }}/expenses" method="post" class="stack">{{ expense_fields(day) }}<button type="submit">Add expense</button></form></details>
         </div></details>
       </div>
+      {% set route = day_route_stops[day.id] %}
+      <section class="daily-route" data-daily-route data-route="{{ route|tojson|forceescape }}">
+        <div class="daily-route-heading"><div><p class="eyebrow">TODAY'S ROUTE</p><h3>Daily route map</h3></div>{% if route.google_route_url %}<a class="button-link route-button" href="{{ route.google_route_url }}" target="_blank" rel="noopener noreferrer">Open full route in Google Maps ↗</a>{% endif %}</div>
+        {% if route.stops %}
+        <ol class="route-strip">{% for stop in route.stops %}<li><span>{{ loop.index }}</span><strong>{{ stop.time }}</strong> {{ stop.title }}</li>{% endfor %}</ol>
+        <div class="route-map" role="region" aria-label="Chronological route map for {{ day.date }}" data-route-map></div>
+        <p class="helper route-map-status" role="status" data-route-status></p>
+        {% else %}<p class="route-placeholder">Add locations or GPS pins to see your daily route map.</p>{% endif %}
+      </section>
     </article>
   {% endfor %}
   </div>

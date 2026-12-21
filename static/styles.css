@@ -125,6 +125,21 @@ h3 { font-size: 25px; margin: 2px 0; }
 .day-list { display: grid; gap: 16px; }
 .day-card { padding: 24px; transition: border-color .2s ease, box-shadow .2s ease; }
 .day-card:hover { border-color: #d4ded1; box-shadow: 0 7px 20px #193b3808; }
+.daily-route { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
+.daily-route-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 10px; }
+.daily-route-heading h3, .daily-route-heading p { margin: 0; }
+.daily-route-heading h3 { font-size: 19px; }
+.route-button { flex: 0 0 auto; padding: 9px 12px; font-size: 12px; }
+.route-strip { display: flex; gap: 8px; margin: 0 0 10px; padding: 0; overflow-x: auto; list-style: none; }
+.route-strip li { flex: 0 0 auto; display: flex; align-items: center; gap: 5px; padding: 6px 9px; border-radius: 20px; background: #f1f5ef; color: #587168; font-size: 11px; }
+.route-strip li span { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: white; font-weight: 700; }
+.route-map { width: 100%; height: 250px; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; background: #eef2ea; }
+.route-placeholder { margin: 0; padding: 14px; border-radius: 8px; background: #f7f8f4; color: var(--muted); font-size: 12px; }
+.route-map-status { margin: 6px 0 0; }
+.route-marker { border: 0; background: transparent; }
+.route-marker span { display: grid; place-items: center; width: 30px; height: 30px; border: 3px solid white; border-radius: 50%; background: var(--accent); color: white; box-shadow: 0 2px 7px #193b3855; font-size: 12px; font-weight: 800; }
+.route-popup p { margin: 5px 0; }
+.route-popup a + a { margin-left: 10px; }
 .day-top { display: flex; align-items: center; gap: 20px; }
 .date-block { width: 58px; min-width: 58px; display: grid; text-align: center; border-radius: 8px; background: #f4f6ef; padding: 7px; color: #91a28e; font-size: 9px; font-weight: 700; letter-spacing: .08em; }
 .date-block strong { color: var(--ink); font-size: 24px; line-height: 1.1; }
@@ -193,6 +208,9 @@ footer span { margin-left: 12px; color: #6d8b7b; font-weight: 700; }
   .trip-action-buttons button { flex: 1; }
   .sync-toolbar { justify-content: flex-start; margin-top: 10px; }
   .day-top { flex-wrap: wrap; gap: 13px; }
+  .daily-route-heading { align-items: stretch; flex-direction: column; }
+  .route-button { align-self: start; }
+  .route-map { height: 220px; }
   .weather { margin-left: 71px; white-space: normal; }
   .timeline-item { grid-template-columns: 58px 12px minmax(0, 1fr); }
   .item-kind { grid-column: 3; }

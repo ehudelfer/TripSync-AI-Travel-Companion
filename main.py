@@ -48,6 +48,7 @@ from travel_links import (
     directions_url,
     navigation_url,
     phone_url,
+    route_directions_url,
     normalize_website_url,
     safe_website_url,
 )
@@ -949,12 +950,33 @@ def view_trip(trip_id: int, request: Request, db: Session = Depends(get_db)):
                 projected_totals[key] += activity.projected_amount
                 projected_daily[(day.date, activity.projected_currency)] += activity.projected_amount
     routes = {}
+    day_route_stops = {}
     for day in trip.days:
         previous = ""
+        stops = []
         for activity in sorted(
-            day.activities, key=lambda item: (item.sort_order, item.time, item.id or 0)
+            day.activities,
+            key=lambda item: (
+                not item.is_timed,
+                item.time if item.is_timed else time.max,
+                item.sort_order,
+                item.id or 0,
+            ),
         ):
             current = activity_navigation_location(activity)
+            if activity.latitude is not None and activity.longitude is not None:
+                stops.append({
+                    "lat": float(activity.latitude),
+                    "lon": float(activity.longitude),
+                    "time": activity.time.isoformat(timespec="minutes")
+                    if activity.is_timed else "Any time",
+                    "title": activity.title,
+                    "location": activity.location or activity.address,
+                    "address": activity.address,
+                    "google_url": navigation_url(current, "google"),
+                    "waze_url": navigation_url(current, "waze"),
+                    "sort_order": activity.sort_order,
+                })
             if previous and current:
                 routes[activity.id] = {
                     "google": directions_url(previous, current, "google"),
@@ -963,6 +985,12 @@ def view_trip(trip_id: int, request: Request, db: Session = Depends(get_db)):
                 }
             if current:
                 previous = current
+        day_route_stops[day.id] = {
+            "stops": stops,
+            "google_route_url": route_directions_url([
+                f"{stop['lat']},{stop['lon']}" for stop in stops
+            ]),
+        }
     trip_cities = json.loads(trip.cities_json or "[]")
     breakdown = [
         {"currency": currency, "category": category, "amount": amount}
@@ -988,6 +1016,7 @@ def view_trip(trip_id: int, request: Request, db: Session = Depends(get_db)):
                 for (day, currency), amount in sorted(projected_daily.items())
             ],
             "routes": routes,
+            "day_route_stops": day_route_stops,
             "activity_categories": ACTIVITY_CATEGORIES,
             "expense_categories": EXPENSE_CATEGORIES,
             "item_types": ITEM_TYPES,
@@ -1098,19 +1127,11 @@ def load_sample(tasks: BackgroundTasks, db: Session = Depends(get_db)):
         sample = json.load(file)
     selected_countries, selected_records = validate_countries(sample["countries"], db)
     primary_timezone, timezones_json = trip_timezone_state(selected_records, db)
-    sample_cities = []
-    seen_cities = set()
-    for day_data in sample["days"]:
-        key = (day_data["city"].casefold(), day_data["country"].casefold())
-        if key not in seen_cities:
-            country_record = next(
-                record for record in selected_records if record.name == day_data["country"]
-            )
-            sample_cities.append({
-                "name": day_data["city"], "region": "", "country": country_record.name,
-                "country_code": country_record.code, "label": day_data["city"],
-            })
-            seen_cities.add(key)
+    sample_cities = validate_cities(
+        [json.dumps(city) for city in sample.get("cities", [])],
+        selected_records,
+        sample.get("destination", ""),
+    )
     trip = Trip(
         title=sample["title"], destination=sample["destination"],
         start_date=date.fromisoformat(sample["start_date"]),
@@ -1119,21 +1140,31 @@ def load_sample(tasks: BackgroundTasks, db: Session = Depends(get_db)):
         participants_json=json.dumps(sample["participants"]),
         countries_json=json.dumps(selected_countries, ensure_ascii=False),
         cities_json=json.dumps(sample_cities, ensure_ascii=False),
-        currency=default_currency(selected_records),
+        currency=validate_currency(sample.get("currency", ""))
+        if sample.get("currency") else default_currency(selected_records),
     )
     for day_data in sample["days"]:
+        available_cities = {
+            canonical_name(city["name"]): city for city in sample_cities
+        }
+        day_city_names = day_data.get("cities", [day_data["city"]])
+        day_cities = [
+            available_cities[canonical_name(name)]
+            for name in day_city_names
+            if canonical_name(name) in available_cities
+        ]
         day = DayPlan(
             date=date.fromisoformat(day_data["date"]), city=day_data["city"], country=day_data["country"],
-            cities_json=json.dumps([{
-                "name": day_data["city"], "country": day_data["country"],
-                "label": day_data["city"],
-            }], ensure_ascii=False),
+            cities_json=json.dumps(day_cities, ensure_ascii=False),
             theme=day_data["theme"], weather_summary=day_data["weather_summary"],
             packing_tip=day_data["packing_tip"], destination_brief=day_data["destination_brief"],
         )
         for activity_data in day_data["activities"]:
             activity_data = dict(activity_data)
             activity_data["time"] = time.fromisoformat(activity_data["time"])
+            for field in ("check_in_date", "check_out_date"):
+                if activity_data.get(field):
+                    activity_data[field] = date.fromisoformat(activity_data[field])
             day.activities.append(Activity(**activity_data))
         trip.days.append(day)
     for expense_data in sample["expenses"]:

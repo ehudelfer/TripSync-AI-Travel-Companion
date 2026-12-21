@@ -53,15 +53,17 @@ def test_sample_trip(phase1):
     assert response.status_code == 303
     page = client.get(response.headers["location"])
     assert page.status_code == 200
-    assert page.text.count('class="day-card"') == 3
-    assert "Rome" in page.text and "Zurich" in page.text
-    assert 'href="tel:+390648991199"' in page.text
-    assert "mailto:alex@example.com" in page.text
+    assert page.text.count('class="day-card"') == 14
+    assert "Tokyo" in page.text and "Fujikawaguchiko" in page.text and "Nara" in page.text
+    assert 'href="tel:+81332051111"' in page.text
+    assert "mailto:traveler1@example.com" in page.text
     assert "https://www.google.com/maps/search/" in page.text and "https://waze.com/ul?" in page.text
     with sessions() as session:
         trip = session.scalar(select(Trip))
-        assert json.loads(trip.countries_json) == ["ITALY", "SWITZERLAND"]
-        assert [day.country for day in trip.days] == ["ITALY", "ITALY", "SWITZERLAND"]
+        assert json.loads(trip.countries_json) == ["JAPAN"]
+        assert trip.currency == "JPY" and trip.timezone == "Asia/Tokyo"
+        assert [day.country for day in trip.days] == ["JAPAN"] * 14
+        assert [city["name"] for city in json.loads(trip.days[9].cities_json)] == ["Osaka", "Nara"]
 
 
 def test_countries_autocomplete_and_validation(phase1, trip_data):
