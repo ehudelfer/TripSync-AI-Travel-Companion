@@ -53,7 +53,7 @@ The scheduler accounts for the trip's time zone, including daylight-saving chang
 
 ## System architecture
 
-The FastAPI application renders the itinerary interface and handles form submissions. SQLAlchemy persists local trips in SQLite. The browser publishes each opened local dashboard's full `/api/trips/{id}/itinerary` snapshot to Firebase Realtime Database, making it visible to the static GitHub Pages frontend and other devices. A scope-aware service worker caches static assets and recent pages at either the site root or a GitHub Pages repository subpath. The first three agents run as in-process background tasks, and a separate scheduler dispatches email or previews. Direct calendar API synchronization is planned.
+The FastAPI application renders the itinerary interface and handles form submissions. SQLAlchemy persists local trips in SQLite. The browser publishes each opened local dashboard's full `/api/trips/{id}/itinerary` snapshot to Firebase Realtime Database, making it visible to the static GitHub Pages frontend and other devices. A scope-aware service worker caches static assets and recent pages at either the site root or a GitHub Pages repository subpath. Server-side agent orchestration, weather, destination, venue/contact enrichment, email rendering, delivery, and calendar export live under `agents/`. The GitHub Pages equivalent keeps its browser-only weather/destination enrichment in `agents/cloud_agent.js`; `static/shared.js` contains cross-frontend validation helpers. A separate scheduler triggers email dispatch or previews but delegates compilation and delivery to the briefing agent. Direct calendar API synchronization is planned.
 
 Creating a trip validates and persists the selected countries, cities, and derived IANA zones, creates one `DayPlan` for every date, schedules a non-blocking confirmation email, and redirects with HTTP 303 to `/trips/{id}`. The trip page is the dashboard. The confirmation includes the trip places, dates, IANA zones, participants, and an absolute dashboard link. SMTP failures are logged without changing the saved trip or redirect. The home page also provides an inline, normalized participant-email lookup so users can open one or more saved trips from another device. Each `DayPlan` owns ordered `Activity` records; the `item_type` field identifies `destination`, `attraction`, or `accommodation` while retaining compatibility with existing activity endpoints and calendar/email consumers.
 
@@ -107,17 +107,19 @@ FastAPI application ---- SQLAlchemy / SQLite
 
 ### Repository structure
 
-The following includes both current files and planned additions:
+The current source layout is:
 
 ```text
 TripSync-AI-Travel-Companion/
 ├── main.py                 # FastAPI application entry point
 ├── database.py             # Database setup and persistence
 ├── scheduler.py            # Local-time briefing dispatch and test command
-├── agents/                 # Enrichment, weather, and destination agents
+├── agents/                 # Server agents plus GitHub Pages cloud agent
 ├── static/
 │   ├── styles.css          # Mobile-first styles
 │   ├── app.js              # Interface interactions
+│   ├── cloud-app.js        # GitHub Pages/Firebase interface
+│   ├── shared.js           # Shared browser validation helpers
 │   ├── manifest.json       # PWA installation metadata
 │   ├── service-worker.js   # Offline caching
 │   ├── icon-192.png        # PWA icon
@@ -272,6 +274,12 @@ The SQLite database is stored in `tripsync.db` in the project directory. This is
 
 ```bash
 pytest
+```
+
+Run the coverage gate used by the project audit with:
+
+```bash
+pytest --cov=. --cov-report=term-missing --cov-config=.coveragerc
 ```
 
 ## Development roadmap

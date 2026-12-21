@@ -24,9 +24,7 @@ async function loadFirebase() {
   return cloudStore;
 }
 
-function normalizeEmail(value) {
-  return String(value || "").trim().toLocaleLowerCase();
-}
+const { normalizeEmail, validEmail } = TripSyncHelpers;
 
 function cacheCloudTrips(trips) {
   try {
@@ -454,9 +452,8 @@ async function initializeStaticCloudApp() {
         setStaticStatus("End date must be on or after the start date.", true);
         return;
       }
-      const participants = String(values.get("participants") || "").split(/[,;\n]/)
-        .map((email) => email.trim()).filter(Boolean);
-      if (!participants.length || participants.some((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+      const participants = TripSyncHelpers.parseEmails(values.get("participants"));
+      if (!participants.length || participants.some((email) => !validEmail(email))) {
         setStaticStatus("Enter one or more valid participant email addresses.", true);
         return;
       }

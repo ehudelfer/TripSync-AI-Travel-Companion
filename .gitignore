@@ -3,6 +3,7 @@
 __pycache__/
 .pytest_cache/
 *.py[cod]
+.coverage
 tripsync.db
 last_digest_preview.html
 last_creation_email_preview.html

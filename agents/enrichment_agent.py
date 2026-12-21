@@ -15,10 +15,10 @@ _nominatim_lock = threading.Lock()
 _nominatim_cache = {}
 _last_nominatim_request = 0.0
 VENUE_CATEGORIES = {"Accommodation", "Restaurant", "Rental"}
-ITEM_TYPES = {
+ITEM_TYPES = (
     "destination", "attraction", "activity", "accommodation",
     "dining", "transit", "rental", "ticket", "shopping",
-}
+)
 
 
 @dataclass(frozen=True)

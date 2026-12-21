@@ -7,7 +7,7 @@ from typing import Optional
 from uuid import uuid4
 
 import pycountry
-from sqlalchemy import Boolean, Date, Float, ForeignKey, Integer, Numeric, String, Text, Time, create_engine, event, inspect, select
+from sqlalchemy import Boolean, Date, Float, ForeignKey, Integer, Numeric, String, Text, Time, create_engine, event, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 

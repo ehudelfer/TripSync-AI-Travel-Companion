@@ -9,11 +9,13 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
-from email_validator import validate_email
 from icalendar import Calendar, Event, Timezone
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from sqlalchemy.orm import sessionmaker
 
 from agents import demo_mode
+from database import Trip
+from email_utils import normalize_email, normalize_recipients
 from travel_links import activity_address, activity_phone, navigation_url, phone_url
 
 
@@ -58,7 +60,7 @@ def smtp_settings():
         raise ValueError("SMTP_PORT must be a valid port number") from exc
     if not 1 <= port <= 65535:
         raise ValueError("SMTP_PORT must be between 1 and 65535")
-    sender = validate_email(user, check_deliverability=False).normalized
+    sender = normalize_email(user)
     return host, port, sender, password
 
 
@@ -68,9 +70,7 @@ def _deliver_html(subject, html, recipients, settings):
         isinstance(item, str) for item in recipients
     ):
         raise ValueError("At least one valid participant email is required for delivery")
-    recipients = list(dict.fromkeys(
-        validate_email(item, check_deliverability=False).normalized for item in recipients
-    ))
+    recipients = normalize_recipients(recipients)
     message = EmailMessage()
     message["Subject"] = subject
     message["From"] = sender
@@ -160,6 +160,34 @@ def deliver_trip_created(trip, dashboard_url, preview_path=None, recipients=None
         trip.id, recipients,
     )
     return "sent"
+
+
+def dispatch_trip_created(session_factory: sessionmaker, trip_id: int, dashboard_url: str):
+    try:
+        with session_factory() as db:
+            trip = db.get(Trip, trip_id)
+            if trip is None:
+                logger.warning(
+                    "Trip %s was deleted before its confirmation email could be sent",
+                    trip_id,
+                )
+                return
+            recipients = json.loads(trip.participants_json or "[]")
+            status = deliver_trip_created(trip, dashboard_url, recipients=recipients)
+        logger.info(
+            "Trip %s creation email dispatch completed with status=%s recipients=%s",
+            trip_id,
+            status,
+            recipients,
+        )
+    except Exception as exc:
+        logger.error(
+            "Trip creation email failed for trip %s recipients=%s: %s",
+            trip_id,
+            locals().get("recipients", []),
+            exc,
+            exc_info=True,
+        )
 
 
 def export_calendar(trip) -> bytes:

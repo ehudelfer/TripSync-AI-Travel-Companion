@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+from contextlib import contextmanager
 from datetime import date, datetime, time, timezone
 from pathlib import Path
 from uuid import UUID
@@ -262,3 +263,181 @@ def test_test_digest_cli_runs_in_demo_mode(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert "Sample: Japan Winter Highlights" in preview.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("port", "message"),
+    [
+        ("not-a-number", "valid port number"),
+        ("0", "between 1 and 65535"),
+        ("65536", "between 1 and 65535"),
+    ],
+)
+def test_smtp_settings_reject_invalid_ports(monkeypatch, port, message):
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.org")
+    monkeypatch.setenv("SMTP_USER", "sender@example.org")
+    monkeypatch.setenv("SMTP_PASS", "secret")
+    monkeypatch.setenv("SMTP_PORT", port)
+    with pytest.raises(ValueError, match=message):
+        briefing_agent.smtp_settings()
+
+
+def test_email_delivery_reports_rejected_recipients(monkeypatch):
+    class RejectingSMTP:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def starttls(self, **_kwargs):
+            pass
+
+        def login(self, *_args):
+            pass
+
+        def sendmail(self, *_args):
+            return {"rejected@example.org": "5.1.1"}
+
+    monkeypatch.setattr(briefing_agent.smtplib, "SMTP", RejectingSMTP)
+    with pytest.raises(RuntimeError, match=r"rejected 1 recipient"):
+        briefing_agent._deliver_html(
+            "Subject",
+            "<p>TripSync</p>",
+            ["traveler@example.org", "traveler@example.org"],
+            ("smtp.example.org", 587, "sender@example.org", "secret"),
+        )
+
+
+def test_creation_email_skips_an_empty_participant_list(monkeypatch):
+    monkeypatch.setenv("DEMO_MODE", "false")
+    monkeypatch.setattr(
+        briefing_agent,
+        "smtp_settings",
+        lambda: ("smtp.example.org", 587, "sender@example.org", "secret"),
+    )
+    trip = Trip(
+        id=1,
+        title="No participants",
+        destination="Rome",
+        start_date=date(2027, 1, 1),
+        end_date=date(2027, 1, 2),
+        timezone="Europe/Rome",
+        participants_json="[]",
+        countries_json="[]",
+        cities_json="[]",
+        timezones_json="[]",
+    )
+    assert briefing_agent.deliver_trip_created(trip, "https://example.org/trips/1") == "skipped"
+
+
+def test_digest_date_and_calendar_uid_are_validated(application):
+    _client, sessions = application
+    with sessions() as session:
+        trip = Trip(
+            title="Invalid calendar",
+            destination="Rome",
+            start_date=date(2027, 1, 1),
+            end_date=date(2027, 1, 1),
+            timezone="Europe/Rome",
+            participants_json="[]",
+        )
+        day = DayPlan(date=trip.start_date, city="Rome")
+        day.activities.append(Activity(
+            time=time(9), title="Missing UID", category="Activity", calendar_uid=""
+        ))
+        trip.days.append(day)
+        session.add(trip)
+        session.commit()
+        session.expunge_all()
+    with pytest.raises(ValueError, match="outside the trip"):
+        briefing_agent.render_digest(trip, date(2027, 1, 2))
+    with pytest.raises(ValueError, match="missing its calendar UID"):
+        briefing_agent.export_calendar(trip)
+
+
+def test_scheduler_rejects_naive_time_and_supports_creation_cli(monkeypatch):
+    with pytest.raises(ValueError, match="timezone-aware"):
+        scheduler.dispatch_due_trips(datetime(2027, 1, 1))
+
+    calls = []
+    monkeypatch.setattr(sys, "argv", ["scheduler.py", "--test-creation", " owner@example.org "])
+    monkeypatch.setattr(scheduler, "test_creation_email", calls.append)
+    scheduler.main()
+    assert calls == ["owner@example.org"]
+
+
+def test_scheduler_skips_trip_deleted_after_claim(application):
+    _client, sessions = application
+    with sessions() as session:
+        trip = Trip(
+            title="Deleted",
+            destination="Rome",
+            timezone="Europe/Rome",
+            participants_json="[]",
+            start_date=date(2027, 5, 15),
+            end_date=date(2027, 5, 15),
+        )
+        session.add(trip)
+        session.commit()
+        trip_id = trip.id
+
+    openings = 0
+
+    @contextmanager
+    def session_factory():
+        nonlocal openings
+        openings += 1
+        if openings == 3:
+            with sessions() as cleanup:
+                cleanup.delete(cleanup.get(Trip, trip_id))
+                cleanup.commit()
+        with sessions() as session:
+            yield session
+
+    scheduler.dispatch_due_trips(
+        datetime(2027, 5, 14, 18, 0, tzinfo=timezone.utc),
+        session_factory,
+    )
+    with sessions() as session:
+        assert session.get(Trip, trip_id) is None
+        assert session.scalar(select(DigestDispatch)).status == "claimed"
+
+
+def test_scheduler_default_startup_and_creation_probe(monkeypatch):
+    created = []
+    monkeypatch.setattr(scheduler, "deliver_trip_created", (
+        lambda trip, dashboard_url, recipients: created.append(
+            (trip.id, dashboard_url, recipients)
+        ) or "sent"
+    ))
+    scheduler.test_creation_email("traveler@example.org")
+    assert created == [(
+        0,
+        "http://127.0.0.1:8000/trips/0",
+        ["traveler@example.org"],
+    )]
+
+    initialized, dispatched, jobs = [], [], []
+
+    class FakeScheduler:
+        def __init__(self, timezone):
+            assert str(timezone) == "UTC"
+
+        def add_job(self, function, trigger, **options):
+            jobs.append((function, trigger, options))
+
+        def start(self):
+            jobs.append(("started",))
+
+    monkeypatch.setattr(scheduler, "initialize_database", lambda: initialized.append(True))
+    monkeypatch.setattr(scheduler, "dispatch_due_trips", lambda: dispatched.append(True))
+    monkeypatch.setattr(scheduler, "BlockingScheduler", FakeScheduler)
+    monkeypatch.setattr(sys, "argv", ["scheduler.py"])
+    scheduler.main()
+    assert initialized == dispatched == [True]
+    assert jobs[0][0] is scheduler.dispatch_due_trips
+    assert jobs[-1] == ("started",)

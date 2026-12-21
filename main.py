@@ -12,7 +12,7 @@ from urllib.parse import quote
 import httpx
 import pycountry
 from dotenv import load_dotenv
-from email_validator import EmailNotValidError, validate_email
+from email_validator import EmailNotValidError
 from fastapi import BackgroundTasks, Body, Depends, FastAPI, Form, HTTPException, Query, Request
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -39,9 +39,10 @@ from database import (
     seed_country_catalog,
 )
 from agents import refresh_trip
-from agents.briefing_agent import deliver_trip_created, export_calendar
+from agents.briefing_agent import dispatch_trip_created, deliver_trip_created, export_calendar
+from agents.enrichment_agent import ITEM_TYPES
+from email_utils import normalize_email, normalize_recipients
 from travel_links import (
-    activity_address,
     activity_navigation_location,
     activity_phone,
     activity_website,
@@ -62,10 +63,6 @@ ACTIVITY_CATEGORIES = (
     "Rental", "Food", "Leisure", "Shopping", "Other",
 )
 EXPENSE_CATEGORIES = ("Food", "Transportation", "Accommodation", "Leisure", "Other")
-ITEM_TYPES = (
-    "destination", "attraction", "activity", "accommodation",
-    "dining", "transit", "rental", "ticket", "shopping",
-)
 ITEM_CATEGORY_DEFAULTS = {
     "destination": "Transportation",
     "attraction": "Leisure",
@@ -230,6 +227,14 @@ def service_worker():
     )
 
 
+@app.get("/agents/cloud_agent.js", include_in_schema=False)
+def cloud_agent():
+    return FileResponse(
+        ROOT / "agents" / "cloud_agent.js",
+        media_type="application/javascript",
+    )
+
+
 def trip_or_404(db: Session, trip_id: int) -> Trip:
     trip = db.scalar(
         select(Trip)
@@ -307,29 +312,6 @@ def schedule_refresh(db: Session, tasks: BackgroundTasks, trip_id: int):
     generation = db.scalar(select(Trip.agent_generation).where(Trip.id == trip_id))
     db.commit()
     tasks.add_task(refresh_trip, sessionmaker(bind=db.get_bind()), trip_id, generation)
-
-
-def dispatch_creation_email(session_factory: sessionmaker, trip_id: int, dashboard_url: str):
-    try:
-        with session_factory() as db:
-            trip = db.get(Trip, trip_id)
-            if trip is None:
-                logger.warning("Trip %s was deleted before its confirmation email could be sent", trip_id)
-                return
-            recipients = json.loads(trip.participants_json or "[]")
-            status = deliver_trip_created(
-                trip, dashboard_url, recipients=recipients
-            )
-        logger.info(
-            "Trip %s creation email dispatch completed with status=%s recipients=%s",
-            trip_id, status, recipients,
-        )
-    except Exception as exc:
-        logger.error(
-            "Trip creation email failed for trip %s recipients=%s: %s",
-            trip_id, locals().get("recipients", []), exc,
-            exc_info=True,
-        )
 
 
 @app.post("/trips/{trip_id}/refresh-agents")
@@ -543,7 +525,7 @@ def normalize_lookup_email(value: str) -> str:
             detail={"field": "email", "message": "Enter a valid email address"},
         )
     try:
-        return validate_email(email, check_deliverability=False).normalized
+        return normalize_email(email)
     except EmailNotValidError as exc:
         raise HTTPException(
             status_code=422,
@@ -602,17 +584,13 @@ def api_send_trip_confirmation(payload: dict = Body(...)):
             "field": "recipients",
             "message": "At least one participant email is required",
         })
-    recipients = []
-    for raw_email in raw_recipients:
-        try:
-            recipients.append(validate_email(
-                str(raw_email).strip(), check_deliverability=False
-            ).normalized)
-        except EmailNotValidError as exc:
-            raise HTTPException(status_code=422, detail={
-                "field": "recipients",
-                "message": "Enter valid participant email addresses",
-            }) from exc
+    try:
+        recipients = normalize_recipients(raw_recipients)
+    except EmailNotValidError as exc:
+        raise HTTPException(status_code=422, detail={
+            "field": "recipients",
+            "message": "Enter valid participant email addresses",
+        }) from exc
     try:
         start_date_value = date.fromisoformat(str(payload.get("start_date", "")))
         end_date_value = date.fromisoformat(str(payload.get("end_date", "")))
@@ -1082,13 +1060,14 @@ def create_trip(
         raise HTTPException(status_code=422, detail="End date must be on or after the start date")
     if duration > 365:
         raise HTTPException(status_code=422, detail="Trip must be between 1 and 366 days")
-    emails = []
-    for email in re.split(r"[,;\n]", participants):
-        if email.strip():
-            try:
-                emails.append(validate_email(email.strip(), check_deliverability=False).normalized)
-            except EmailNotValidError as exc:
-                raise HTTPException(status_code=422, detail="Enter valid participant email addresses") from exc
+    try:
+        emails = normalize_recipients(
+            email for email in re.split(r"[,;\n]", participants) if email.strip()
+        )
+    except EmailNotValidError as exc:
+        raise HTTPException(
+            status_code=422, detail="Enter valid participant email addresses"
+        ) from exc
     trip = Trip(
         title=title, destination=destination, start_date=start_date, end_date=end_date,
         timezone=primary_timezone, timezones_json=timezones_json,
@@ -1112,7 +1091,7 @@ def create_trip(
     trip_id = trip.id
     dashboard_url = str(request.base_url).rstrip("/") + f"/trips/{trip_id}"
     tasks.add_task(
-        dispatch_creation_email,
+        dispatch_trip_created,
         sessionmaker(bind=db.get_bind()),
         trip_id,
         dashboard_url,

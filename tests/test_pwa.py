@@ -41,7 +41,7 @@ def test_manifest_icons_and_service_worker_are_served():
         assert "javascript" in worker.headers["content-type"]
         assert worker.headers["service-worker-allowed"] == "/"
         assert worker.headers["cache-control"] == "no-cache"
-        assert 'tripsync-shell-v15' in worker.text
+        assert 'tripsync-shell-v16' in worker.text
         assert "/sample_data/sample_trip.json" in worker.text
         assert "registration.scope" in worker.text
         assert "await fetch(request)" in worker.text
@@ -82,8 +82,11 @@ def test_github_pages_app_and_firebase_modular_sdk_are_available():
     repository = Path(__file__).resolve().parent.parent
     page = (repository / "index.html").read_text(encoding="utf-8")
     script = (repository / "static" / "cloud-app.js").read_text(encoding="utf-8")
+    cloud_agent = (repository / "agents" / "cloud_agent.js").read_text(encoding="utf-8")
+    shared = (repository / "static" / "shared.js").read_text(encoding="utf-8")
     config = (repository / "static" / "firebase-config.js").read_text(encoding="utf-8")
     worker = (repository / "service-worker.js").read_text(encoding="utf-8")
+    worker_assets = (repository / "static" / "service-worker.js").read_text(encoding="utf-8")
 
     assert 'data-static-app' in page
     assert 'href="./static/manifest.json"' in page
@@ -104,7 +107,11 @@ def test_github_pages_app_and_firebase_modular_sdk_are_available():
         "sendStaticConfirmation", "/api/trips/send-confirmation",
         "No confirmation backend is configured or reachable", "mailto:",
     ):
-        assert feature in script
+        assert feature in script or feature in cloud_agent
+    assert "../agents/cloud_agent.js" in script
+    assert "/agents/cloud_agent.js" in worker_assets
+    assert "shared.js" in worker_assets
+    assert "validEmail" in shared and "parseEmails" in shared
     assert "emailDeliveryConfig" in config
     assert all(category in script for category in (
         "Food", "Transportation", "Accommodation", "Leisure", "Other"

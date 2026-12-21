@@ -249,6 +249,63 @@ def test_invalid_provider_payloads_use_offline_fallback():
         assert DestinationAgent(client, False).briefing("Rome", "ITALY").fallback
 
 
+def test_agent_validation_edges_are_fail_safe(monkeypatch):
+    with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200))) as client:
+        missing_location = WeatherAgent(client, False).forecast(
+            "", "ITALY", date(2030, 1, 1)
+        )
+        unknown_country = WeatherAgent(client, False).forecast(
+            "Rome", "NOT A COUNTRY", date(2030, 1, 1)
+        )
+    assert missing_location.fallback and unknown_country.fallback
+
+    def geocode_then_unverified(request):
+        if request.url.host == "geocoding-api.open-meteo.com":
+            return httpx.Response(200, json={"results": [{
+                "name": "Not Rome", "country_code": "IT",
+                "latitude": 41.9, "longitude": 12.5,
+            }]})
+        raise AssertionError(str(request.url))
+
+    with httpx.Client(transport=httpx.MockTransport(geocode_then_unverified)) as client:
+        assert WeatherAgent(client, False).forecast(
+            "Rome", "ITALY", date(2030, 1, 1)
+        ).fallback
+
+    monkeypatch.setattr(
+        "agents.enrichment_agent._nominatim_search",
+        lambda *_args: [{"name": 42, "address": {}, "extratags": {}}],
+    )
+    with httpx.Client() as client:
+        missing_city = enrich_venue(client, "Hotel", "", "ITALY", False)
+        invalid_match = enrich_venue(client, "Hotel", "Rome", "ITALY", False)
+    assert "city and country required" in missing_city.source
+    assert "no verified matching venue" in invalid_match.source
+
+
+def test_destination_rejects_unverifiable_and_unattributed_results():
+    payloads = [
+        {
+            "title": "Rome",
+            "extract": "Rome is in France.",
+            "content_urls": {"desktop": {"page": "https://en.wikipedia.org/wiki/Rome"}},
+        },
+        {
+            "title": "Rome",
+            "extract": "Rome is in Italy.",
+            "content_urls": {"desktop": {"page": "http://example.org/wiki/Rome"}},
+        },
+    ]
+    for payload in payloads:
+        client = httpx.Client(
+            transport=httpx.MockTransport(
+                lambda request, value=payload: httpx.Response(200, json=value)
+            )
+        )
+        with client:
+            assert DestinationAgent(client, False).briefing("Rome", "ITALY").fallback
+
+
 def test_missing_nominatim_fields_are_not_stringified(monkeypatch):
     monkeypatch.setattr("agents.enrichment_agent._nominatim_search", lambda *_: [{
         "name": "Hotel", "address": {

@@ -21,7 +21,7 @@ from database import (
     Trip,
     initialize_database,
 )
-from main import app, get_db
+from main import app, default_currency, get_db
 from travel_links import directions_url, route_directions_url
 
 
@@ -878,3 +878,39 @@ def test_reverse_geocoding_endpoint_and_unavailable_fallback(client, monkeypatch
     )
     assert failure.status_code == 503
     assert failure.json()["detail"] == "Address lookup is unavailable"
+
+
+def test_search_provider_invalid_payloads_are_not_stringified(client, monkeypatch):
+    browser, _sessions = client
+
+    async def invalid_places(_self, url, *, params):
+        return httpx.Response(200, request=httpx.Request("GET", url), json={"results": []})
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", invalid_places)
+    assert browser.get(
+        "/api/places", params={"q": "Hotel", "country": "ZZ"}
+    ).status_code == 422
+    invalid_places_response = browser.get(
+        "/api/places", params={"q": "Hotel", "country": "JP"}
+    )
+    assert invalid_places_response.status_code == 503
+
+    async def invalid_destination(_self, url, *, params):
+        return httpx.Response(200, request=httpx.Request("GET", url), json={"results": {}})
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", invalid_destination)
+    assert browser.get("/destinations", params={"q": "Tokyo"}).status_code == 503
+
+    async def invalid_reverse(_self, url, *, params):
+        return httpx.Response(200, request=httpx.Request("GET", url), json=[])
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", invalid_reverse)
+    assert browser.get(
+        "/api/geo/reverse", params={"lat": 35.0, "lon": 139.0}
+    ).status_code == 503
+
+
+def test_currency_fallback_and_cloud_agent_asset(client):
+    browser, _sessions = client
+    assert default_currency([]) == "EUR"
+    assert browser.get("/agents/cloud_agent.js").status_code == 200

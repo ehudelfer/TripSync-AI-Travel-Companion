@@ -87,7 +87,7 @@ def test_smtp_failure_is_logged_but_trip_creation_still_redirects(
         raise OSError("network unavailable")
 
     monkeypatch.setattr(briefing_agent.smtplib, "SMTP", fail_smtp)
-    with caplog.at_level(logging.ERROR, logger="main"):
+    with caplog.at_level(logging.ERROR, logger="agents.briefing_agent"):
         response = client.post("/trips", data=trip_form(), follow_redirects=False)
 
     assert response.status_code == 303
@@ -273,3 +273,14 @@ def test_home_page_exposes_email_lookup_ui(email_app):
     assert 'action="/trips/lookup"' in page.text
     assert 'placeholder="you@example.com"' in page.text
     assert "No trips found for this email address" in client.get("/static/app.js").text
+
+
+def test_deleted_trip_creation_dispatch_is_a_safe_noop(email_app, caplog):
+    _client, sessions, _tmp_path = email_app
+    with caplog.at_level(logging.WARNING, logger="agents.briefing_agent"):
+        briefing_agent.dispatch_trip_created(
+            sessions,
+            999,
+            "http://testserver/trips/999",
+        )
+    assert "was deleted before its confirmation email could be sent" in caplog.text
