@@ -173,11 +173,16 @@ async function searchCloudTrips(email) {
 
 function updateOfflineState() {
   const offline = offlineSnapshot || !navigator.onLine;
+  const syncIndicator = document.querySelector("[data-live-sync-status]");
+  if (syncIndicator) {
+    syncIndicator.textContent = offline ? "Offline Mode" : "Live Sync";
+    syncIndicator.className = `sync-pill ${offline ? "offline" : "live"}`;
+  }
   if (offlineNotice) {
     offlineNotice.hidden = !offline;
     offlineNotice.textContent = offlineSnapshot
-      ? "Viewing a saved offline copy that may be out of date. Reload when connected to make changes."
-      : "You are offline. Changes cannot be saved until you reconnect.";
+      ? "Offline Mode — viewing a saved copy that may be out of date. Reload when connected."
+      : "Offline Mode — changes cannot be saved until you reconnect.";
   }
   document.querySelectorAll('form button[type="submit"]').forEach((button) => {
     if (offline) {

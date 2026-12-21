@@ -80,6 +80,20 @@ FastAPI application ---- SQLAlchemy / SQLite
 
 ### Technology stack
 
+### Local / GitHub Pages feature parity
+
+| Workflow | Local FastAPI | GitHub Pages / PWA |
+| --- | --- | --- |
+| Multi-country and multi-city creation/editing | SQLite catalog, Open-Meteo city autocomplete, IANA zones | ISO country catalog, Open-Meteo city autocomplete, city-derived IANA zones |
+| Day dashboard and ordered itinerary items | SQLAlchemy CRUD plus background agents | Firebase snapshots, local queued mutations, and client-side CRUD/reordering |
+| Logistics, navigation, contacts, expenses | Server-rendered drawers | Matching accordion drawers and forms |
+| Expense totals and categorized breakdowns | Server calculations | Live client calculations grouped by currency/category |
+| Weather and destination briefings | Background Python agents | Open-Meteo and Wikipedia client requests with offline/demo fallback |
+| Calendar export | Server `.ics` response | Browser-generated downloadable `.ics` |
+| Email trip lookup | SQLite participant JSON lookup + Firebase merge | Case-insensitive Firebase/local-cache lookup |
+| Offline behavior | Cached local pages and itinerary API | Cached shell/page snapshots plus full pending-trip queue in `localStorage` |
+| Sync status | Agent status and cloud status | Shared **Live Sync** / **Offline Mode** status |
+
 | Component | Technology | Purpose |
 | --- | --- | --- |
 | Language | Python 3.11+ | Application, agents, and scheduling |

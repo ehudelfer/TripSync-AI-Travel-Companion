@@ -1,0 +1,950 @@
+import { initializeApp, getApp, getApps } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getDatabase, ref, onValue, set, push, update, remove, get } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+import { firebaseConfig } from "./firebase-config.js";
+
+const CACHE_KEY = "tripsync-cloud-snapshots-v2";
+const PENDING_KEY = "tripsync-cloud-pending-v1";
+const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+const database = getDatabase(app);
+const root = document.querySelector("[data-static-app]");
+const offlineNotice = document.getElementById("offline-notice");
+const toast = document.getElementById("dashboard-toast");
+const ITEM_TYPES = ["destination", "attraction", "activity", "accommodation", "dining", "transit", "rental", "ticket", "shopping"];
+const EXPENSE_CATEGORIES = ["Food", "Transportation", "Accommodation", "Leisure", "Other"];
+const COUNTRY_FALLBACKS = [
+  ["IT", "ITALY", ["Europe/Rome"]], ["CH", "SWITZERLAND", ["Europe/Zurich"]],
+  ["US", "UNITED STATES", ["America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles"]],
+  ["GB", "UNITED KINGDOM", ["Europe/London"]], ["FR", "FRANCE", ["Europe/Paris"]],
+  ["JP", "JAPAN", ["Asia/Tokyo"]], ["KR", "SOUTH KOREA", ["Asia/Seoul"]],
+  ["IL", "ISRAEL", ["Asia/Jerusalem"]], ["ES", "SPAIN", ["Europe/Madrid"]],
+  ["DE", "GERMANY", ["Europe/Berlin"]], ["CA", "CANADA", ["America/Toronto"]],
+  ["AU", "AUSTRALIA", ["Australia/Sydney"]], ["NL", "NETHERLANDS", ["Europe/Amsterdam"]],
+  ["PT", "PORTUGAL", ["Europe/Lisbon"]], ["GR", "GREECE", ["Europe/Athens"]],
+];
+let allTrips = readCache();
+const ISO_COUNTRY_CODES = "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW".split(" ");
+const countryNames = new Intl.DisplayNames(["en"], { type: "region" });
+let countries = ISO_COUNTRY_CODES.map((code) => {
+  const fallback = COUNTRY_FALLBACKS.find((item) => item[0] === code);
+  return { code, name: (fallback?.[1] || countryNames.of(code) || code).toLocaleUpperCase(), timezones: fallback?.[2] || [] };
+});
+let selectedTripId = new URL(location.href).searchParams.get("trip");
+let lookupMode = false;
+let firebaseReady = false;
+let lastStaticSave = Promise.resolve();
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[character]);
+}
+
+function id() {
+  return globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function normalized(value) {
+  return String(value || "").trim().toLocaleLowerCase();
+}
+
+function tripId(trip) {
+  return String(trip.cloud_id || trip.id || "");
+}
+
+function parseEmails(value) {
+  return [...new Set(String(value || "").split(/[,;\n]/).map((email) => email.trim()).filter(Boolean))];
+}
+
+function validEmail(value) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+}
+
+function readJson(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem(key)) ?? fallback;
+  } catch (error) {
+    console.warn(`Could not read ${key}`, error);
+    return fallback;
+  }
+}
+
+function writeJson(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (error) {
+    console.warn(`Could not write ${key}`, error);
+  }
+}
+
+function readCache() {
+  const value = readJson(CACHE_KEY, []);
+  return Array.isArray(value) ? value.map(normalizeTrip) : [];
+}
+
+function mergeCache(trip) {
+  trip = normalizeTrip(trip);
+  const index = allTrips.findIndex((item) => tripId(item) === tripId(trip));
+  if (index >= 0) allTrips[index] = trip;
+  else allTrips.push(trip);
+  writeJson(CACHE_KEY, allTrips);
+}
+
+function pendingTrips() {
+  const value = readJson(PENDING_KEY, {});
+  return value && typeof value === "object" ? value : {};
+}
+
+function queueTrip(trip) {
+  const pending = pendingTrips();
+  pending[tripId(trip)] = trip;
+  writeJson(PENDING_KEY, pending);
+  updateSyncStatus();
+}
+
+function normalizeTrip(raw) {
+  const trip = structuredClone(raw || {});
+  trip.id = trip.id || trip.cloud_id || id();
+  trip.cloud_id = trip.cloud_id || String(trip.id);
+  trip.title = String(trip.title || "Untitled trip");
+  trip.countries = Array.isArray(trip.countries) ? trip.countries : [];
+  trip.cities = Array.isArray(trip.cities) ? trip.cities.map((city) => (
+    typeof city === "string" ? { name: city, label: city, country: "", country_code: "" } : city
+  )) : [];
+  trip.destination = trip.destination || trip.cities.map((city) => city.name).join(" · ");
+  trip.participants = Array.isArray(trip.participants) ? trip.participants : [];
+  trip.timezones = Array.isArray(trip.timezones) ? trip.timezones : (trip.timezone ? [trip.timezone] : []);
+  trip.timezone = trip.timezone || trip.timezones[0] || "Etc/UTC";
+  trip.days = Array.isArray(trip.days) ? trip.days : [];
+  trip.days.forEach((day) => {
+    day.id = day.id || id();
+    day.cities = Array.isArray(day.cities) ? day.cities : [];
+    day.activities = Array.isArray(day.activities) ? day.activities : [];
+    day.activities.forEach((activity) => {
+      activity.id = activity.id || id();
+      activity.item_type = activity.item_type || "activity";
+      activity.category = activity.category || "Leisure";
+      activity.projected_amount = String(activity.projected_amount || "0");
+      activity.projected_currency = activity.projected_currency || "EUR";
+      activity.sort_order = Number(activity.sort_order || 0);
+    });
+    day.activities.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+  });
+  trip.expenses = Array.isArray(trip.expenses) ? trip.expenses : [];
+  trip.expenses.forEach((expense) => {
+    expense.id = expense.id || id();
+    expense.amount = String(expense.amount || "0");
+    expense.currency = expense.currency || "EUR";
+    expense.category = expense.category || "Other";
+  });
+  trip.updatedAt = trip.updatedAt || new Date().toISOString();
+  return trip;
+}
+
+function selectedTrip() {
+  return allTrips.find((trip) => tripId(trip) === String(selectedTripId));
+}
+
+function updateSyncStatus() {
+  const status = document.querySelector("[data-sync-status]");
+  if (!status) return;
+  const pending = Object.keys(pendingTrips()).length;
+  if (!navigator.onLine) {
+    status.textContent = `Offline Mode${pending ? ` · ${pending} change${pending === 1 ? "" : "s"} queued` : ""}`;
+    status.className = "sync-pill offline";
+  } else if (pending || !firebaseReady) {
+    status.textContent = pending ? `Live Sync · ${pending} queued` : "Connecting…";
+    status.className = "sync-pill";
+  } else {
+    status.textContent = "Live Sync";
+    status.className = "sync-pill live";
+  }
+}
+
+function setConnectivity() {
+  const offline = !navigator.onLine;
+  offlineNotice.hidden = !offline;
+  offlineNotice.textContent = "Offline Mode — changes stay on this device and will sync when you reconnect.";
+  document.querySelectorAll("[data-online-only]").forEach((element) => {
+    element.disabled = offline;
+  });
+  updateSyncStatus();
+}
+
+function showToast(message) {
+  toast.querySelector("span").textContent = message;
+  toast.hidden = false;
+  clearTimeout(showToast.timer);
+  showToast.timer = setTimeout(() => { toast.hidden = true; }, 5000);
+}
+
+function tripUrl(key) {
+  const url = new URL(location.href);
+  url.search = "";
+  url.searchParams.set("trip", key);
+  return url.toString();
+}
+
+function countryOptions(selected = "") {
+  return `<option value="">Optional</option>${countries.map((country) => (
+    `<option value="${escapeHtml(country.name)}"${country.name === selected ? " selected" : ""}>${escapeHtml(country.name)}</option>`
+  )).join("")}`;
+}
+
+function itemTypeOptions(selected = "activity") {
+  return ITEM_TYPES.map((type) => `<option value="${type}"${type === selected ? " selected" : ""}>${type[0].toUpperCase()}${type.slice(1)}</option>`).join("");
+}
+
+function expenseCategoryOptions(selected = "Food") {
+  return EXPENSE_CATEGORIES.map((category) => `<option${category === selected ? " selected" : ""}>${category}</option>`).join("");
+}
+
+function cityOptionValues(trip, selected = []) {
+  const selectedNames = new Set(selected.map((city) => normalized(typeof city === "string" ? city : city.name)));
+  return trip.cities.map((city) => (
+    `<option value="${escapeHtml(city.name)}"${selectedNames.has(normalized(city.name)) ? " selected" : ""}>${escapeHtml(city.label || city.name)}</option>`
+  )).join("");
+}
+
+function renderHome() {
+  root.innerHTML = `
+    <section class="hero">
+      <p class="eyebrow">YOUR NEXT CHAPTER STARTS HERE</p>
+      <h1>More memories.<br><em>Less planning.</em></h1>
+      <p>All the little details of your trip, together in one calm place — now shared across devices.</p>
+      <button type="button" class="secondary small" data-load-sample>Load Sample Trip <span aria-hidden="true">→</span></button>
+    </section>
+    <div class="sync-toolbar"><span class="sync-pill" data-sync-status>Connecting…</span></div>
+    <section class="home-grid">
+      <div class="panel">
+        <p class="eyebrow">MAKE IT YOURS</p><h2>Plan a new trip</h2>
+        <form class="stack" data-create-trip>
+          <label>Trip name <input name="title" maxlength="200" placeholder="Our summer getaway" required></label>
+          <div class="chip-picker" data-country-creator>
+            <label for="country-search">Add a country</label>
+            <input id="country-search" data-country-search autocomplete="off" placeholder="Type any part of a country name">
+            <ul class="destination-results" data-country-results hidden></ul>
+            <div class="selection-tags" data-country-tags></div>
+            <p class="helper" data-country-status>Select at least one country.</p>
+          </div>
+          <div class="chip-picker" data-city-creator>
+            <label for="city-search">Add a city</label>
+            <input id="city-search" data-city-search autocomplete="off" placeholder="Select countries, then type at least two characters">
+            <ul class="destination-results" data-city-results hidden></ul>
+            <div class="selection-tags" data-city-tags></div>
+            <p class="helper" data-city-status>Select one or more cities.</p>
+          </div>
+          <div class="form-grid">
+            <label>Start date <input type="date" name="start_date" required></label>
+            <label>End date <input type="date" name="end_date" required></label>
+          </div>
+          <div class="timezone-summary"><strong>Trip time zone</strong><p data-timezone-summary>Choose a city to derive IANA time zones automatically.</p></div>
+          <label>Participant emails <textarea name="participants" rows="2" placeholder="alex@example.com, sam@example.com" required></textarea></label>
+          <button type="submit">Create trip <span aria-hidden="true">→</span></button>
+        </form>
+      </div>
+      <div class="panel">
+        <p class="eyebrow">READY WHEN YOU ARE</p><h2>Your shared trips</h2>
+        <div data-static-trip-list>${allTrips.length ? "" : '<p class="muted">No trips yet. Create one above or find one by email.</p>'}</div>
+      </div>
+    </section>
+    <section class="panel trip-lookup-panel">
+      <div><p class="eyebrow">PICK UP WHERE YOU LEFT OFF</p><h2>Find / Load My Trip by Email</h2>
+        <p class="muted">Use the same participant email on another device.</p>
+        <form data-trip-lookup><label>Participant email<div class="lookup-controls"><input name="email" type="email" autocomplete="email" placeholder="you@example.com" required><button type="submit">Find my trips</button></div></label></form>
+        <p class="lookup-status" data-lookup-status role="status"></p>
+      </div>
+      <div class="lookup-results" data-lookup-results></div>
+    </section>`;
+  renderTripList();
+  wireTripCreator();
+  updateSyncStatus();
+}
+
+function renderTripList(matches = allTrips) {
+  const container = root.querySelector("[data-static-trip-list]");
+  if (!container) return;
+  container.innerHTML = matches.map((trip) => `
+    <a class="trip-link" href="${escapeHtml(tripUrl(tripId(trip)))}">
+      <span><strong>${escapeHtml(trip.title)}</strong><small>${escapeHtml(trip.destination)} · ${escapeHtml(trip.start_date)} – ${escapeHtml(trip.end_date)}</small></span><span>☁ ↗</span>
+    </a>`).join("") || '<p class="muted">No trips found.</p>';
+}
+
+function renderDashboard(trip) {
+  const expenses = trip.expenses || [];
+  root.innerHTML = `
+    <a class="back-link" href="./">← All trips</a>
+    <section class="trip-heading">
+      <div><p class="eyebrow">YOUR ITINERARY · ${escapeHtml(trip.timezone)}</p><h1>${escapeHtml(trip.title)}</h1>
+        <p>${escapeHtml(trip.destination)} <span class="separator">/</span> ${formatDate(trip.start_date)} – ${formatDate(trip.end_date)}</p>
+        <p>${trip.countries.map(escapeHtml).join(" · ")}</p><p class="helper">Applicable IANA zones: ${trip.timezones.map(escapeHtml).join(" · ")}</p></div>
+      <div class="traveler-count">${trip.participants.length} traveler${trip.participants.length === 1 ? "" : "s"}</div>
+    </section>
+    <div class="sync-toolbar"><span class="sync-pill" data-sync-status>Connecting…</span></div>
+    <section class="panel trip-actions">
+      <div><p><button type="button" class="secondary small" data-export-calendar>Download calendar (.ics)</button></p>
+        <button type="button" class="secondary small" data-refresh-weather data-online-only>Sync live weather &amp; trip data</button>
+        <p class="helper" data-weather-status>${escapeHtml(trip.sync_status || "Saved cloud snapshot")}</p></div>
+      <div class="trip-action-buttons"><button type="button" class="secondary" data-edit-trip>Edit trip</button><button type="button" class="danger" data-delete-trip>Delete trip</button></div>
+    </section>
+    <details class="panel trip-country-edit"><summary>Edit trip countries &amp; cities</summary>
+      <form class="stack" data-edit-trip-destinations>${tripDestinationFields(trip)}<button type="submit">Save destinations</button></form>
+    </details>
+    <div class="section-title"><div><p class="eyebrow">THE JOURNEY</p><h2>Day by day</h2></div><span>${trip.days.length} days</span></div>
+    <div class="day-list" data-trip-dashboard>${trip.days.map((day, index) => renderDay(trip, day, index)).join("")}</div>
+    ${renderBreakdown(trip, expenses)}
+  `;
+  updateSyncStatus();
+}
+
+function renderDay(trip, day, index) {
+  const date = new Date(`${day.date}T12:00:00`);
+  const activities = [...(day.activities || [])].sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+  const dayExpenses = (trip.expenses || []).filter((expense) => expense.day_date === day.date);
+  const dailyTotals = totals(dayExpenses, "currency");
+  const projected = activities.filter((item) => Number(item.projected_amount) > 0);
+  return `
+    <article class="day-card" data-day-id="${escapeHtml(day.id)}">
+      <div class="day-top">
+        <div class="date-block"><span>DAY ${index + 1}</span><strong>${date.toLocaleDateString(undefined, { day: "2-digit" })}</strong><span>${date.toLocaleDateString(undefined, { month: "short", year: "numeric" }).toUpperCase()}</span></div>
+        <div class="day-heading"><span class="weekday">${date.toLocaleDateString(undefined, { weekday: "long" })} · ${escapeHtml(day.country || "—")}</span>
+          <h3>${escapeHtml(day.name || day.cities?.map((city) => city.name).join(" → ") || "Add a city")}</h3>
+          <p class="route-indicator">${(day.cities || []).map((city) => escapeHtml(city.name)).join(" → ")}${day.cities?.length > 1 ? ` · ${day.cities.length} cities` : ""}</p></div>
+        <span class="weather">${escapeHtml(day.weather_summary || "—")}</span>
+      </div>
+      <div class="timeline">${activities.map((activity) => `
+        <div class="timeline-item"><time>${escapeHtml(activity.is_timed === false ? "Any time" : activity.time || "Any time")}</time><span class="timeline-dot"></span><strong>${escapeHtml(activity.title)}</strong>
+          <span class="item-kind item-${escapeHtml(activity.item_type)}">${escapeHtml(activity.item_type)}</span>${activity.city_tag ? `<span class="city-indicator">${escapeHtml(activity.city_tag)}</span>` : ""}</div>`).join("") || '<p class="muted">Nothing planned yet. Add an activity below.</p>'}
+      </div>
+      <div class="drawers">
+        <details><summary>Logistics &amp; Stay</summary><div class="drawer-content">
+          ${ITEM_TYPES.map((type) => renderActivityGroup(trip, day, type, activities.filter((item) => item.item_type === type))).join("")}
+          <details class="nested"><summary>Add itinerary item</summary>${activityForm(trip, day)}</details>
+          <details class="nested"><summary>Edit day</summary>${dayForm(trip, day)}</details>
+        </div></details>
+        <details><summary>Navigate &amp; Explore</summary><div class="drawer-content">
+          ${day.destination_brief ? `<div><strong>Know Before You Go</strong><p>${escapeHtml(day.destination_brief)}</p></div>` : ""}
+          ${day.packing_tip ? `<p><strong>Packing tip:</strong> ${escapeHtml(day.packing_tip)}</p>` : ""}
+          ${renderRoutes(day, activities)}
+        </div></details>
+        <details><summary>Contacts</summary><div class="drawer-content">
+          ${activities.map((activity) => `<p><strong>${escapeHtml(activity.title)}</strong> · ${activity.phone ? `<a href="tel:${escapeHtml(activity.phone.replace(/[^\d+]/g, ""))}">${escapeHtml(activity.phone)}</a>` : "—"}${activity.website ? ` · <a href="${safeUrl(activity.website)}" target="_blank" rel="noopener">Website ↗</a>` : ""}</p>`).join("") || '<p class="muted">No venue contacts yet.</p>'}
+          ${(trip.participants || []).map((email) => `<p><a href="mailto:${encodeURIComponent(email).replace("%40", "@")}">${escapeHtml(email)}</a></p>`).join("") || "<p>Participants: —</p>"}
+        </div></details>
+        <details><summary>Expenses</summary><div class="drawer-content">
+          ${dayExpenses.map((expense) => `<div class="detail-item"><strong>${escapeHtml(expense.title)}</strong><p>${escapeHtml(expense.category)} · ${escapeHtml(expense.currency)} ${Number(expense.amount).toFixed(2)} · paid by ${escapeHtml(expense.paid_by || "—")}</p>
+            <details class="nested"><summary>Edit</summary>${expenseForm(trip, day, expense)}<button class="danger" type="button" data-delete-expense="${escapeHtml(expense.id)}">Delete expense</button></details></div>`).join("") || '<p class="muted">No expenses for this day yet.</p>'}
+          ${Object.entries(dailyTotals).map(([currency, amount]) => `<p><strong>Daily total: ${escapeHtml(currency)} ${amount.toFixed(2)}</strong></p>`).join("")}
+          ${projected.length ? `<p><strong>Projected item total: ${projected.map((item) => Number(item.projected_amount)).reduce((a, b) => a + b, 0).toFixed(2)} ${escapeHtml(projected[0].projected_currency)}</strong></p>` : ""}
+          <details class="nested"><summary>Add expense</summary>${expenseForm(trip, day)}</details>
+        </div></details>
+      </div>
+    </article>`;
+}
+
+function renderActivityGroup(trip, day, type, activities) {
+  return `<div class="category-heading"><h4>${type[0].toUpperCase()}${type.slice(1)}s</h4></div>
+    ${activities.map((activity) => `<div class="detail-item"><div><strong>${escapeHtml(activity.title)}</strong>
+      <p>${escapeHtml(activity.category)} · Place: ${escapeHtml(activity.location || "—")}</p>
+      <p>Address: ${escapeHtml(activity.address || "—")}</p><p>Phone: ${escapeHtml(activity.phone || "—")}</p>
+      <p>Website: ${activity.website ? `<a href="${safeUrl(activity.website)}" target="_blank" rel="noopener">${escapeHtml(activity.website)}</a>` : "—"}</p>
+      ${activity.check_in_date || activity.check_out_date ? `<p>Stay: ${escapeHtml(activity.check_in_date || "—")} → ${escapeHtml(activity.check_out_date || "—")}</p>` : ""}
+      <p>Projected: ${escapeHtml(activity.projected_currency)} ${Number(activity.projected_amount).toFixed(2)}</p>
+      <p>Confirmation: ${escapeHtml(activity.confirmation_code || "—")}</p><p>Notes: ${escapeHtml(activity.notes || "—")}</p></div>
+      <div class="item-actions"><button class="secondary small icon-button" type="button" data-move-item="${escapeHtml(activity.id)}" data-direction="-1">↑</button><button class="secondary small icon-button" type="button" data-move-item="${escapeHtml(activity.id)}" data-direction="1">↓</button></div>
+      <details class="nested"><summary>Edit</summary>${activityForm(trip, day, activity)}<button class="danger" type="button" data-delete-item="${escapeHtml(activity.id)}">Delete item</button></details></div>`).join("") || `<p class="muted empty-state">No ${escapeHtml(type)} items yet.</p>`}`;
+}
+
+function activityForm(trip, day, activity = null) {
+  const value = activity || {};
+  return `<form class="stack" data-activity-form data-day-id="${escapeHtml(day.id)}" data-activity-id="${escapeHtml(value.id || "")}">
+    <div class="form-grid item-form-grid">
+      <label class="wide">Title <span class="required-mark">*</span><input name="title" maxlength="200" value="${escapeHtml(value.title || "")}" required></label>
+      <label>Item type<select name="item_type" data-item-type>${itemTypeOptions(value.item_type)}</select></label>
+      <label>Time <span class="optional-label">Optional</span><input name="time" type="time" value="${escapeHtml(value.time || "")}"></label>
+      <label>City / route tag<select name="city_tag"><option value="">Between cities / no tag</option>${(day.cities || []).map((city) => `<option value="${escapeHtml(city.name)}"${city.name === value.city_tag ? " selected" : ""}>${escapeHtml(city.label || city.name)}</option>`).join("")}</select></label>
+      <label>Place<input name="location" maxlength="200" value="${escapeHtml(value.location || "")}"></label>
+      <label>Expense category<select name="category">${EXPENSE_CATEGORIES.concat(["Activity", "Admin", "Restaurant", "Rental", "Shopping"]).map((category) => `<option${category === value.category ? " selected" : ""}>${category}</option>`).join("")}</select></label>
+      <label>Projected cost<input name="projected_amount" type="number" min="0" step="0.01" value="${escapeHtml(value.projected_amount || "")}"></label>
+      <label>Currency<input name="projected_currency" maxlength="3" value="${escapeHtml(value.projected_currency || "EUR")}"></label>
+      <label class="wide">Notes<textarea name="notes" rows="2">${escapeHtml(value.notes || "")}</textarea></label>
+    </div>
+    <details class="more-details optional-details"${["accommodation", "rental"].includes(value.item_type) ? " open" : ""}><summary>More details (optional)</summary><div class="form-grid">
+      <label>Address<input name="address" value="${escapeHtml(value.address || "")}"></label><label>Phone<input name="phone" type="tel" value="${escapeHtml(value.phone || "")}"></label>
+      <label>Website<input name="website" inputmode="url" value="${escapeHtml(value.website || "")}" placeholder="https://"></label><label>Confirmation code<input name="confirmation_code" value="${escapeHtml(value.confirmation_code || "")}"></label>
+      <label data-stay-field>Check-in<input name="check_in_date" type="date" min="${escapeHtml(trip.start_date)}" max="${escapeHtml(trip.end_date)}" value="${escapeHtml(value.check_in_date || "")}"></label>
+      <label data-stay-field>Check-out<input name="check_out_date" type="date" min="${escapeHtml(trip.start_date)}" max="${escapeHtml(trip.end_date)}" value="${escapeHtml(value.check_out_date || "")}"></label>
+    </div></details><button type="submit">${activity ? "Save item" : "Add item"}</button>
+  </form>`;
+}
+
+function dayForm(trip, day) {
+  return `<form class="stack" data-day-form data-day-id="${escapeHtml(day.id)}">
+    <label>Day name <span class="optional-label">Optional</span><input name="theme" value="${escapeHtml(day.name || day.theme || "")}"></label>
+    <label>Cities for this day<select name="cities" multiple size="${Math.min(5, Math.max(2, trip.cities.length))}">${cityOptionValues(trip, day.cities)}</select><small>Use Ctrl/Cmd to select multiple cities.</small></label>
+    <label>Primary country<select name="country">${countryOptions(day.country)}</select></label><button type="submit">Save day</button></form>`;
+}
+
+function expenseForm(trip, day, expense = null) {
+  const value = expense || {};
+  return `<form class="stack" data-expense-form data-day-id="${escapeHtml(day.id)}" data-expense-id="${escapeHtml(value.id || "")}">
+    <div class="form-grid"><label>Title<input name="title" required value="${escapeHtml(value.title || "")}"></label>
+      <label>Date<input name="day_date" type="date" min="${trip.start_date}" max="${trip.end_date}" value="${escapeHtml(value.day_date || day.date)}" required></label>
+      <label>Amount<input name="amount" type="number" min="0.01" step="0.01" required value="${escapeHtml(value.amount || "")}"></label>
+      <label>Currency<input name="currency" maxlength="3" required value="${escapeHtml(value.currency || "EUR")}"></label>
+      <label>Category<select name="category">${expenseCategoryOptions(value.category)}</select></label>
+      <label>Paid by<input name="paid_by" value="${escapeHtml(value.paid_by || "")}"></label></div><button type="submit">${expense ? "Save expense" : "Add expense"}</button></form>`;
+}
+
+function tripDestinationFields(trip) {
+  return `<label>Countries <input name="countries" value="${escapeHtml(trip.countries.join(", "))}" required></label>
+    <label>Cities <input name="cities" value="${escapeHtml(trip.cities.map((city) => city.name).join(", "))}" required></label>
+    <div class="form-grid"><label>Start date<input name="start_date" type="date" value="${trip.start_date}" required></label><label>End date<input name="end_date" type="date" value="${trip.end_date}" required></label></div>
+    <p class="helper">Time zones are derived again from the selected cities when saved.</p>`;
+}
+
+function totals(items, key) {
+  return items.reduce((result, item) => {
+    const currency = String(item[key] || "EUR");
+    result[currency] = (result[currency] || 0) + Number(item.amount || 0);
+    return result;
+  }, {});
+}
+
+function renderBreakdown(trip) {
+  const rows = [];
+  EXPENSE_CATEGORIES.forEach((category) => {
+    const values = totals(trip.expenses.filter((expense) => expense.category === category), "currency");
+    Object.entries(values).forEach(([currency, amount]) => rows.push({ category, currency, amount }));
+  });
+  const projected = {};
+  trip.days.flatMap((day) => day.activities).forEach((item) => {
+    const key = `${item.item_type}|${item.projected_currency}`;
+    projected[key] = (projected[key] || 0) + Number(item.projected_amount || 0);
+  });
+  return `<section class="panel breakdown"><p class="eyebrow">THE BIG PICTURE</p><h2>Expense breakdown</h2>
+    ${rows.map((row) => `<div class="breakdown-row"><span>${escapeHtml(row.category)}</span><strong>${escapeHtml(row.currency)} ${row.amount.toFixed(2)}</strong></div>`).join("") || '<p class="muted">Add an expense to see your breakdown.</p>'}
+    ${Object.entries(projected).filter(([, amount]) => amount > 0).map(([key, amount]) => {
+      const [type, currency] = key.split("|");
+      return `<div class="breakdown-row"><span>Projected ${escapeHtml(type)}</span><strong>${escapeHtml(currency)} ${amount.toFixed(2)}</strong></div>`;
+    }).join("")}<p class="helper">Recorded and projected totals are grouped separately by category and currency; currencies are not converted.</p></section>`;
+}
+
+function safeUrl(value) {
+  try {
+    const url = new URL(value, location.href);
+    return ["http:", "https:"].includes(url.protocol) ? escapeHtml(url.href) : "#";
+  } catch {
+    return "#";
+  }
+}
+
+function renderRoutes(day, activities) {
+  let previous = "";
+  return activities.map((activity) => {
+    const place = activity.address || activity.location || activity.title;
+    const google = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`;
+    const waze = `https://waze.com/ul?q=${encodeURIComponent(place)}`;
+    const directions = previous ? `<p><strong>From previous stop:</strong> ${escapeHtml(previous)}</p><a href="https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(previous)}&destination=${encodeURIComponent(place)}" target="_blank" rel="noopener">Google directions ↗</a><a href="https://waze.com/ul?navigate=yes&from=${encodeURIComponent(previous)}&to=${encodeURIComponent(place)}" target="_blank" rel="noopener">Waze directions ↗</a>` : "";
+    previous = place;
+    return `<div class="detail-item"><strong>${escapeHtml(activity.title)}</strong><p>${escapeHtml(place)}</p><a href="${google}" target="_blank" rel="noopener">Google Maps ↗</a> <a href="${waze}" target="_blank" rel="noopener">Waze ↗</a>${directions}</div>`;
+  }).join("") || '<p class="muted">Add itinerary items to build navigation links.</p>';
+}
+
+function formatDate(value) {
+  if (!value) return "";
+  return new Date(`${value}T12:00:00`).toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" });
+}
+
+function makeDays(start, end) {
+  const days = [];
+  const cursor = new Date(`${start}T12:00:00`);
+  const last = new Date(`${end}T12:00:00`);
+  while (cursor <= last && days.length < 366) {
+    days.push({ id: id(), date: cursor.toISOString().slice(0, 10), city: "", cities: [], country: "", name: "", theme: "", activities: [], weather_summary: "", packing_tip: "", destination_brief: "" });
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return days;
+}
+
+function wireTripCreator() {
+  const form = root.querySelector("[data-create-trip]");
+  const selectedCountries = [];
+  const selectedCities = [];
+  const countryInput = form.querySelector("[data-country-search]");
+  const cityInput = form.querySelector("[data-city-search]");
+  let searchTimer;
+
+  function renderSelections() {
+    form.querySelector("[data-country-tags]").innerHTML = selectedCountries.map((country, index) => `<span class="selection-tag">${escapeHtml(country.name)} <button type="button" data-remove-country="${index}" aria-label="Remove ${escapeHtml(country.name)}">×</button></span>`).join("");
+    form.querySelector("[data-city-tags]").innerHTML = selectedCities.map((city, index) => `<span class="selection-tag">${escapeHtml(city.label || city.name)} <button type="button" data-remove-city="${index}" aria-label="Remove ${escapeHtml(city.name)}">×</button></span>`).join("");
+    form.querySelector("[data-country-status]").textContent = selectedCountries.length ? `${selectedCountries.length} countries selected.` : "Select at least one country.";
+    form.querySelector("[data-city-status]").textContent = selectedCities.length ? `${selectedCities.length} cities selected.` : "Select countries, then search for one or more cities.";
+    const zones = [...new Set(selectedCities.map((city) => city.timezone).filter(Boolean).concat(selectedCountries.flatMap((country) => country.timezones || [])))];
+    form.querySelector("[data-timezone-summary]").textContent = zones.length ? `${zones[0]} (primary). Applicable zones: ${zones.join(", ")}.` : "Choose a country or city to derive IANA time zones automatically.";
+  }
+
+  function countrySearch() {
+    const query = normalized(countryInput.value);
+    const matches = countries.filter((country) => normalized(country.name).includes(query) && !selectedCountries.some((item) => item.code === country.code)).slice(0, 20);
+    const results = form.querySelector("[data-country-results]");
+    results.innerHTML = matches.map((country, index) => `<li role="option" data-add-country="${index}">${escapeHtml(country.name)}</li>`).join("");
+    results.hidden = !query || !matches.length;
+    results._matches = matches;
+  }
+
+  async function citySearch() {
+    const query = cityInput.value.trim();
+    const results = form.querySelector("[data-city-results]");
+    if (query.length < 2 || !selectedCountries.length) {
+      results.hidden = true;
+      return;
+    }
+    form.querySelector("[data-city-status]").textContent = "Searching cities…";
+    const matches = [];
+    for (const country of selectedCountries) {
+      const params = new URLSearchParams({ name: query, count: "10", language: "en", format: "json", countryCode: country.code });
+      try {
+        const response = await fetch(`https://geocoding-api.open-meteo.com/v1/search?${params}`);
+        if (!response.ok) continue;
+        const payload = await response.json();
+        (payload.results || []).forEach((result) => matches.push({
+          name: result.name, region: result.admin1 || "", country: country.name,
+          country_code: result.country_code || country.code,
+          label: [result.name, result.admin1, result.country].filter((value, index, list) => value && list.indexOf(value) === index).join(", "),
+          timezone: result.timezone || country.timezones?.[0] || "Etc/UTC",
+        }));
+      } catch (error) {
+        console.warn("City search unavailable", error);
+      }
+    }
+    results.innerHTML = matches.filter((city, index) => index === matches.findIndex((item) => normalized(item.name) === normalized(city.name) && normalized(item.region) === normalized(city.region))).slice(0, 20)
+      .map((city, index) => `<li role="option" data-add-city="${index}">${escapeHtml(city.label)}</li>`).join("");
+    results._matches = matches;
+    results.hidden = !matches.length;
+    form.querySelector("[data-city-status]").textContent = matches.length ? `${matches.length} suggestions.` : "No matching cities in the selected countries.";
+  }
+
+  countryInput.addEventListener("input", countrySearch);
+  cityInput.addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(citySearch, 300);
+  });
+  form.addEventListener("click", (event) => {
+    const addCountry = event.target.closest("[data-add-country]");
+    const addCity = event.target.closest("[data-add-city]");
+    if (addCountry) {
+      const value = form.querySelector("[data-country-results]")._matches?.[Number(addCountry.dataset.addCountry)];
+      if (value && !selectedCountries.includes(value)) selectedCountries.push(value);
+      countryInput.value = "";
+      form.querySelector("[data-country-results]").hidden = true;
+      renderSelections();
+    } else if (addCity) {
+      const value = form.querySelector("[data-city-results]")._matches?.[Number(addCity.dataset.addCity)];
+      if (value && !selectedCities.some((city) => normalized(city.label) === normalized(value.label))) selectedCities.push(value);
+      cityInput.value = "";
+      form.querySelector("[data-city-results]").hidden = true;
+      renderSelections();
+    } else if (event.target.matches("[data-remove-country]")) {
+      const removed = selectedCountries.splice(Number(event.target.dataset.removeCountry), 1)[0];
+      for (let index = selectedCities.length - 1; index >= 0; index--) {
+        if (selectedCities[index].country_code === removed.code) selectedCities.splice(index, 1);
+      }
+      renderSelections();
+    } else if (event.target.matches("[data-remove-city]")) {
+      selectedCities.splice(Number(event.target.dataset.removeCity), 1);
+      renderSelections();
+    }
+  });
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const values = new FormData(form);
+    const participants = parseEmails(values.get("participants"));
+    const start = String(values.get("start_date"));
+    const end = String(values.get("end_date"));
+    if (!selectedCountries.length || !selectedCities.length) return showToast("Select at least one country and city.");
+    if (!participants.length || participants.some((email) => !validEmail(email))) return showToast("Enter valid participant email addresses.");
+    if (end < start || ((new Date(end) - new Date(start)) / 86400000) > 365) return showToast("Trip dates must cover 1 to 366 days.");
+    const tripRef = push(ref(database, "trips"));
+    const timezones = [...new Set(selectedCities.map((city) => city.timezone).filter(Boolean))];
+    const days = makeDays(start, end).map((day) => ({
+      ...day, city: selectedCities[0].name, cities: [selectedCities[0]], country: selectedCities[0].country,
+    }));
+    const trip = normalizeTrip({
+      id: tripRef.key, cloud_id: tripRef.key, title: String(values.get("title")).trim(),
+      destination: selectedCities.map((city) => city.name).join(" · "), countries: selectedCountries.map((country) => country.name),
+      cities: selectedCities, start_date: start, end_date: end, timezone: timezones[0] || selectedCountries[0].timezones[0],
+      timezones: timezones.length ? timezones : selectedCountries[0].timezones, participants, days, expenses: [],
+      source: "github-pages", updatedAt: new Date().toISOString(),
+    });
+    saveTrip(trip, true);
+    selectedTripId = tripId(trip);
+    history.pushState(null, "", tripUrl(selectedTripId));
+    renderDashboard(trip);
+  });
+  renderSelections();
+}
+
+async function saveTrip(trip, replace = false) {
+  trip = normalizeTrip(trip);
+  trip.updatedAt = new Date().toISOString();
+  mergeCache(trip);
+  if (navigator.onLine) {
+    lastStaticSave = lastStaticSave.then(async () => {
+      try {
+        const tripRef = ref(database, `trips/${tripId(trip)}`);
+        if (replace) await set(tripRef, trip);
+        else await update(tripRef, trip);
+        const pending = pendingTrips();
+        delete pending[tripId(trip)];
+        writeJson(PENDING_KEY, pending);
+        firebaseReady = true;
+        updateSyncStatus();
+      } catch (error) {
+        queueTrip(trip);
+        showToast("Saved offline; Firebase sync failed.");
+        console.error("Firebase save failed", error);
+      }
+    });
+    await lastStaticSave;
+  } else {
+    queueTrip(trip);
+    showToast("Saved in Offline Mode. It will sync after reconnection.");
+  }
+  renderDashboardIfSelected(trip);
+  return trip;
+}
+
+function renderDashboardIfSelected(trip) {
+  if (tripId(trip) === String(selectedTripId)) renderDashboard(selectedTrip());
+}
+
+async function flushPending() {
+  const pending = pendingTrips();
+  for (const trip of Object.values(pending)) {
+    try {
+      if (trip.deleted) await remove(ref(database, `trips/${tripId(trip)}`));
+      else await set(ref(database, `trips/${tripId(trip)}`), normalizeTrip(trip));
+      delete pending[tripId(trip)];
+    } catch (error) {
+      console.warn("Could not flush queued trip", error);
+      break;
+    }
+  }
+  writeJson(PENDING_KEY, pending);
+  updateSyncStatus();
+}
+
+async function loadCountries() {
+  countries.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function refreshWeather(trip) {
+  setStaticStatus("Refreshing weather and destination summaries…");
+  for (const day of trip.days) {
+    const city = day.cities?.[0] || trip.cities[0];
+    if (!city) continue;
+    try {
+      const params = new URLSearchParams({ name: city.name, count: "1", language: "en", format: "json" });
+      const geoResponse = await fetch(`https://geocoding-api.open-meteo.com/v1/search?${params}`);
+      if (!geoResponse.ok) throw new Error(`Geocoding HTTP ${geoResponse.status}`);
+      const location = (await geoResponse.json()).results?.[0];
+      if (!location) throw new Error("No location result");
+      const weatherParams = new URLSearchParams({
+        latitude: location.latitude, longitude: location.longitude,
+        daily: "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+        timezone: "auto", start_date: day.date, end_date: day.date,
+      });
+      const response = await fetch(`https://api.open-meteo.com/v1/forecast?${weatherParams}`);
+      if (!response.ok) throw new Error(`Weather HTTP ${response.status}`);
+      const daily = (await response.json()).daily;
+      if (daily?.time?.length) {
+        day.weather_summary = `${daily.temperature_2m_min[0]}–${daily.temperature_2m_max[0]}°C, precipitation ${daily.precipitation_probability_max[0]}%`;
+        day.packing_tip = Number(daily.precipitation_probability_max[0]) >= 40 ? "Pack rain protection and a light waterproof layer." : "Bring comfortable layers and check conditions before heading out.";
+      }
+    } catch (error) {
+      day.weather_summary = "Forecast unavailable";
+      day.packing_tip ||= "Check a local forecast before travel.";
+      console.warn("Weather refresh failed", error);
+    }
+    if (!day.destination_brief) {
+      try {
+        const response = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(city.name)}`);
+        if (response.ok) {
+          const payload = await response.json();
+          day.destination_brief = payload.extract || "";
+          day.brief_source_url = payload.content_urls?.desktop?.page || "";
+        }
+      } catch (error) {
+        day.destination_brief = `Explore ${city.name}; verify current visitor information before travel.`;
+      }
+    }
+  }
+  trip.sync_status = "Live data refreshed";
+  await saveTrip(trip);
+  showToast("Weather and destination summaries refreshed.");
+}
+
+function setStaticStatus(message) {
+  const status = root.querySelector("[data-weather-status]");
+  if (status) status.textContent = message;
+}
+
+function exportCalendar(trip) {
+  const stamp = (value) => new Date(value).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  const escapeIcs = (value) => String(value || "").replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/,/g, "\\,").replace(/;/g, "\\;");
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//TripSync//Cloud Itinerary//EN", "CALSCALE:GREGORIAN", `X-WR-CALNAME:${escapeIcs(trip.title)}`];
+  trip.days.forEach((day) => day.activities.forEach((activity) => {
+    const allDay = !activity.time || activity.is_timed === false;
+    const start = allDay ? `${day.date.replace(/-/g, "")}` : `${day.date.replace(/-/g, "")}T${activity.time.replace(":", "")}00`;
+    lines.push("BEGIN:VEVENT", `UID:${activity.id || id()}@tripsync.local`, `DTSTAMP:${stamp(new Date())}`, `${allDay ? "DTSTART;VALUE=DATE" : "DTSTART"}:${start}`, `SUMMARY:${escapeIcs(activity.title)}`, `LOCATION:${escapeIcs(activity.address || activity.location || "")}`, `DESCRIPTION:${escapeIcs(activity.notes || "")}`, "END:VEVENT");
+  }));
+  lines.push("END:VCALENDAR");
+  const blob = new Blob([lines.join("\r\n")], { type: "text/calendar;charset=utf-8" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = `tripsync-trip-${tripId(trip)}.ics`;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+async function deriveCitiesAndZones(values) {
+  const countryNames = String(values.get("countries") || "").split(",").map((value) => value.trim()).filter(Boolean);
+  const cityNames = String(values.get("cities") || "").split(",").map((value) => value.trim()).filter(Boolean);
+  const cities = [];
+  for (const name of cityNames) {
+    let city = { name, label: name, country: countryNames[0] || "", country_code: "", timezone: "" };
+    const response = await fetch(`https://geocoding-api.open-meteo.com/v1/search?${new URLSearchParams({ name, count: "1", language: "en", format: "json" })}`);
+    if (response.ok) {
+      const result = (await response.json()).results?.[0];
+      if (result) city = { name, label: [result.name, result.admin1, result.country].filter(Boolean).join(", "), country: result.country?.toLocaleUpperCase() || city.country, country_code: result.country_code || "", timezone: result.timezone || "" };
+    }
+    cities.push(city);
+  }
+  const timezones = [...new Set(cities.map((city) => city.timezone).filter(Boolean))];
+  return { countryNames: countryNames.map((name) => name.toLocaleUpperCase()), cities, timezones };
+}
+
+root.addEventListener("submit", async (event) => {
+  const form = event.target;
+  if (form.matches("[data-trip-lookup]")) {
+    event.preventDefault();
+    const email = normalized(new FormData(form).get("email"));
+    const matches = allTrips.filter((trip) => trip.participants.some((participant) => normalized(participant) === email));
+    root.querySelector("[data-lookup-status]").textContent = matches.length ? `${matches.length} trip${matches.length === 1 ? "" : "s"} found.` : "No trips found for this email address.";
+    root.querySelector("[data-lookup-results]").innerHTML = matches.map((trip) => `<article class="lookup-result"><h3>${escapeHtml(trip.title)}</h3><p>${escapeHtml(trip.countries.join(" · "))} — ${escapeHtml(trip.destination)}</p><p>${escapeHtml(trip.start_date)} – ${escapeHtml(trip.end_date)}</p><a href="${escapeHtml(tripUrl(tripId(trip)))}">Open trip dashboard ↗</a></article>`).join("");
+    return;
+  }
+  const trip = selectedTrip();
+  if (!trip) return;
+  if (form.matches("[data-edit-trip-destinations]")) {
+    event.preventDefault();
+    const values = new FormData(form);
+    if (values.get("end_date") < values.get("start_date")) return showToast("End date must be on or after the start date.");
+    let derived;
+    try {
+      derived = await deriveCitiesAndZones(values);
+    } catch (error) {
+      showToast("Destination lookup failed. Existing city metadata will be retained.");
+      derived = { countryNames: String(values.get("countries")).split(",").map((value) => value.trim()), cities: trip.cities, timezones: trip.timezones };
+    }
+    trip.countries = derived.countryNames;
+    trip.cities = derived.cities;
+    trip.destination = trip.cities.map((city) => city.name).join(" · ");
+    trip.start_date = String(values.get("start_date"));
+    trip.end_date = String(values.get("end_date"));
+    trip.timezones = derived.timezones.length ? derived.timezones : trip.timezones;
+    trip.timezone = trip.timezones[0] || trip.timezone;
+    const oldDays = new Map(trip.days.map((day) => [day.date, day]));
+    trip.days = makeDays(trip.start_date, trip.end_date).map((day) => oldDays.get(day.date) || { ...day, cities: [trip.cities[0]].filter(Boolean), city: trip.cities[0]?.name || "", country: derived.countryNames[0] || "" });
+    await saveTrip(trip);
+  } else if (form.matches("[data-day-form]")) {
+    event.preventDefault();
+    const day = trip.days.find((item) => item.id === form.dataset.dayId);
+    const values = new FormData(form);
+    const names = values.getAll("cities");
+    day.cities = trip.cities.filter((city) => names.includes(city.name));
+    if (!day.cities.length) return showToast("Select at least one city for this day.");
+    day.city = day.cities[0].name;
+    day.country = String(values.get("country") || day.cities[0].country || "");
+    day.name = day.theme = String(values.get("theme") || "").trim();
+    day.activities.forEach((activity) => {
+      if (activity.city_tag && !day.cities.some((city) => city.name === activity.city_tag)) activity.city_tag = "";
+    });
+    await saveTrip(trip);
+  } else if (form.matches("[data-activity-form]")) {
+    event.preventDefault();
+    const day = trip.days.find((item) => item.id === form.dataset.dayId);
+    const values = new FormData(form);
+    const existing = day.activities.find((item) => item.id === form.dataset.activityId);
+    const item = existing || { id: id() };
+    Object.assign(item, {
+      title: String(values.get("title")).trim(), item_type: String(values.get("item_type")),
+      category: String(values.get("category")), time: String(values.get("time") || ""),
+      is_timed: Boolean(values.get("time")), city_tag: String(values.get("city_tag") || ""),
+      location: String(values.get("location") || "").trim(), address: String(values.get("address") || "").trim(),
+      phone: String(values.get("phone") || "").trim(), website: normalizeWebsite(values.get("website")),
+      confirmation_code: String(values.get("confirmation_code") || "").trim(), notes: String(values.get("notes") || "").trim(),
+      check_in_date: String(values.get("check_in_date") || ""), check_out_date: String(values.get("check_out_date") || ""),
+      projected_amount: Number(values.get("projected_amount") || 0).toFixed(2), projected_currency: String(values.get("projected_currency") || "EUR").toUpperCase(),
+      sort_order: existing?.sort_order || day.activities.length + 1, enrichment_source: "", enrichment_confidence: "unverified",
+    });
+    if (item.check_in_date && item.check_out_date && item.check_out_date < item.check_in_date) return showToast("Check-out must be on or after check-in.");
+    if (!existing) day.activities.push(item);
+    await saveTrip(trip);
+  } else if (form.matches("[data-expense-form]")) {
+    event.preventDefault();
+    const values = new FormData(form);
+    const existing = trip.expenses.find((item) => item.id === form.dataset.expenseId);
+    const expense = existing || { id: id() };
+    Object.assign(expense, {
+      title: String(values.get("title")).trim(), day_date: String(values.get("day_date")),
+      amount: Number(values.get("amount")).toFixed(2), currency: String(values.get("currency")).toUpperCase(),
+      category: String(values.get("category")), paid_by: String(values.get("paid_by") || "").trim(),
+    });
+    if (expense.day_date < trip.start_date || expense.day_date > trip.end_date) return showToast("Expense date must be within the trip.");
+    if (!existing) trip.expenses.push(expense);
+    await saveTrip(trip);
+  }
+});
+
+function normalizeWebsite(value) {
+  const text = String(value || "").trim();
+  if (!text || /^https?:\/\/$/i.test(text)) return "";
+  return /^https?:\/\//i.test(text) ? text : `https://${text}`;
+}
+
+root.addEventListener("click", async (event) => {
+  if (event.target.closest("[data-load-sample]")) {
+    const tripRef = push(ref(database, "trips"));
+    const trip = normalizeTrip({
+      id: tripRef.key,
+      cloud_id: tripRef.key,
+      title: "Rome to Zurich",
+      destination: "Rome · Zurich",
+      countries: ["ITALY", "SWITZERLAND"],
+      cities: [
+        { name: "Rome", label: "Rome, ITALY", country: "ITALY", country_code: "IT", timezone: "Europe/Rome" },
+        { name: "Zurich", label: "Zurich, SWITZERLAND", country: "SWITZERLAND", country_code: "CH", timezone: "Europe/Zurich" },
+      ],
+      start_date: "2027-05-14",
+      end_date: "2027-05-16",
+      timezone: "Europe/Rome",
+      timezones: ["Europe/Rome", "Europe/Zurich"],
+      participants: ["alex@example.com", "sam@example.com"],
+      days: [
+        { id: id(), date: "2027-05-14", city: "Rome", country: "ITALY", cities: [{ name: "Rome", label: "Rome, ITALY" }], name: "Arrival in Rome", activities: [], weather_summary: "Demo: 21–26°C, mild" },
+        { id: id(), date: "2027-05-15", city: "Rome", country: "ITALY", cities: [{ name: "Rome", label: "Rome, ITALY" }], name: "Ancient Rome", activities: [], weather_summary: "Demo: clear" },
+        { id: id(), date: "2027-05-16", city: "Zurich", country: "SWITZERLAND", cities: [{ name: "Zurich", label: "Zurich, SWITZERLAND" }], name: "Lakeside Zurich", activities: [], weather_summary: "Demo: 15–21°C" },
+      ],
+      expenses: [],
+      source: "github-pages",
+      updatedAt: new Date().toISOString(),
+    });
+    await saveTrip(trip, true);
+    selectedTripId = tripId(trip);
+    history.pushState(null, "", tripUrl(selectedTripId));
+    renderDashboard(trip);
+    return;
+  }
+  const trip = selectedTrip();
+  if (!trip) return;
+  if (event.target.closest("[data-export-calendar]")) exportCalendar(trip);
+  if (event.target.closest("[data-refresh-weather]")) await refreshWeather(trip);
+  if (event.target.closest("[data-delete-trip]")) {
+    if (!confirm(`Delete "${trip.title}" and all of its cloud data?`)) return;
+    allTrips = allTrips.filter((item) => tripId(item) !== tripId(trip));
+    writeJson(CACHE_KEY, allTrips);
+    if (navigator.onLine) await remove(ref(database, `trips/${tripId(trip)}`));
+    else {
+      queueTrip({ ...trip, deleted: true });
+      showToast("Deletion is queued for Live Sync.");
+    }
+    selectedTripId = null;
+    history.pushState(null, "", "./");
+    renderHome();
+  }
+  const deleteItem = event.target.closest("[data-delete-item]");
+  if (deleteItem) {
+    if (!confirm("Delete this itinerary item?")) return;
+    trip.days.forEach((day) => { day.activities = day.activities.filter((item) => item.id !== deleteItem.dataset.deleteItem); });
+    await saveTrip(trip);
+  }
+  const deleteExpense = event.target.closest("[data-delete-expense]");
+  if (deleteExpense) {
+    if (!confirm("Delete this expense?")) return;
+    trip.expenses = trip.expenses.filter((item) => item.id !== deleteExpense.dataset.deleteExpense);
+    await saveTrip(trip);
+  }
+  const move = event.target.closest("[data-move-item]");
+  if (move) {
+    const day = trip.days.find((item) => item.activities.some((activity) => activity.id === move.dataset.moveItem));
+    const index = day.activities.findIndex((item) => item.id === move.dataset.moveItem);
+    const target = index + Number(move.dataset.direction);
+    if (target >= 0 && target < day.activities.length) [day.activities[index], day.activities[target]] = [day.activities[target], day.activities[index]];
+    day.activities.forEach((item, position) => { item.sort_order = position + 1; });
+    await saveTrip(trip);
+  }
+  if (event.target.closest("[data-edit-trip]")) {
+    const title = prompt("Trip name", trip.title);
+    if (!title?.trim()) return;
+    const emails = prompt("Participant emails, separated by commas", trip.participants.join(", "));
+    const participants = parseEmails(emails);
+    if (!participants.length || participants.some((email) => !validEmail(email))) return showToast("Enter valid participant emails.");
+    trip.title = title.trim();
+    trip.participants = participants;
+    await saveTrip(trip);
+  }
+});
+
+function renderCurrent() {
+  const trip = selectedTrip();
+  if (trip) renderDashboard(trip);
+  else {
+    selectedTripId = null;
+    renderHome();
+  }
+}
+
+window.addEventListener("popstate", () => {
+  selectedTripId = new URL(location.href).searchParams.get("trip");
+  renderCurrent();
+});
+window.addEventListener("online", async () => {
+  setConnectivity();
+  await flushPending();
+});
+window.addEventListener("offline", setConnectivity);
+toast.querySelector("button").addEventListener("click", () => { toast.hidden = true; });
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("./service-worker.js").then(() => navigator.serviceWorker.ready)
+    .then((registration) => registration.active?.postMessage({ type: "PRIME_OFFLINE_PAGES" }))
+    .catch((error) => console.error("Offline support could not be initialized", error));
+}
+
+async function start() {
+  root.setAttribute("aria-busy", "true");
+  await loadCountries();
+  renderCurrent();
+  setConnectivity();
+  onValue(ref(database, "trips"), (snapshot) => {
+    const pending = pendingTrips();
+    const remote = Object.entries(snapshot.val() || {}).map(([key, value]) => normalizeTrip({ ...value, id: key, cloud_id: key }));
+    allTrips = remote.map((trip) => pending[tripId(trip)] || trip).concat(
+      Object.values(pending).filter((trip) => !remote.some((remoteTrip) => tripId(remoteTrip) === tripId(trip)) && !trip.deleted)
+    );
+    writeJson(CACHE_KEY, allTrips);
+    firebaseReady = true;
+    renderCurrent();
+    updateSyncStatus();
+  }, (error) => {
+    firebaseReady = false;
+    setStaticStatus("Firebase unavailable; using the latest local cache.");
+    updateSyncStatus();
+    console.warn("Firebase subscription failed", error);
+  });
+  if (navigator.onLine) await flushPending();
+  root.setAttribute("aria-busy", "false");
+}
+
+start();

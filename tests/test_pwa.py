@@ -41,7 +41,7 @@ def test_manifest_icons_and_service_worker_are_served():
         assert "javascript" in worker.headers["content-type"]
         assert worker.headers["service-worker-allowed"] == "/"
         assert worker.headers["cache-control"] == "no-cache"
-        assert 'tripsync-shell-v9' in worker.text
+        assert 'tripsync-shell-v10' in worker.text
         assert "registration.scope" in worker.text
         assert "await fetch(request)" in worker.text
     finally:
@@ -80,16 +80,28 @@ def test_dashboard_icons_have_self_contained_dimensions():
 def test_github_pages_app_and_firebase_modular_sdk_are_available():
     repository = Path(__file__).resolve().parent.parent
     page = (repository / "index.html").read_text(encoding="utf-8")
-    script = (repository / "static" / "app.js").read_text(encoding="utf-8")
+    script = (repository / "static" / "cloud-app.js").read_text(encoding="utf-8")
     config = (repository / "static" / "firebase-config.js").read_text(encoding="utf-8")
     worker = (repository / "service-worker.js").read_text(encoding="utf-8")
 
     assert 'data-static-app' in page
     assert 'href="./static/manifest.json"' in page
-    assert 'data-static-trip-form' in page and 'data-static-lookup' in page
+    assert 'static/cloud-app.js' in page and 'data-static-app' in page
     assert "firebasejs/10.14.1/firebase-app.js" in script
     assert "firebasejs/10.14.1/firebase-database.js" in script
     for operation in ("ref", "onValue", "set", "push", "update", "remove"):
-        assert f"firebase.{operation}(" in script
+        assert operation in script
     assert 'databaseURL: "https://tripsync-37cbe-default-rtdb.europe-west1.firebasedatabase.app"' in config
     assert 'importScripts("./static/service-worker.js")' in worker
+
+    for feature in (
+        "Logistics &amp; Stay", "Navigate &amp; Explore", "Contacts", "Expenses",
+        "data-activity-form", "data-expense-form", "data-edit-trip-destinations",
+        "data-export-calendar", "data-refresh-weather", "data-trip-lookup",
+        "geocoding-api.open-meteo.com", "api.open-meteo.com", "text/calendar",
+        "Google Maps", "Waze", "Offline Mode", "Live Sync", "pendingTrips",
+    ):
+        assert feature in script
+    assert all(category in script for category in (
+        "Food", "Transportation", "Accommodation", "Leisure", "Other"
+    ))

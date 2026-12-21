@@ -1,4 +1,4 @@
-const SHELL_CACHE = "tripsync-shell-v9";
+const SHELL_CACHE = "tripsync-shell-v10";
 const PAGE_CACHE = "tripsync-pages-v2";
 const MAX_SNAPSHOTS = 20;
 const SCOPE_PATH = new URL(self.registration.scope).pathname.replace(/\/$/, "");
@@ -7,6 +7,7 @@ const appUrl = (path) => `${APP_BASE}${path}`;
 const SHELL_ASSETS = [
   appUrl("/static/styles.css"),
   appUrl("/static/app.js"),
+  appUrl("/static/cloud-app.js"),
   appUrl("/static/firebase-config.js"),
   appUrl("/static/manifest.json"),
   appUrl("/static/icon-192.png"),
