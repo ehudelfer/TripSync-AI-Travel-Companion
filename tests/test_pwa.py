@@ -45,6 +45,9 @@ def test_manifest_icons_and_service_worker_are_served():
         assert "/sample_data/sample_trip.json" in worker.text
         assert "registration.scope" in worker.text
         assert "await fetch(request)" in worker.text
+        sample = client.get("/sample_data/sample_trip.json")
+        assert sample.status_code == 200
+        assert sample.json()["title"] == "Japan Winter Highlights: Tokyo, Mt. Fuji, Kyoto, Osaka & Nara"
     finally:
         client.close()
         app.dependency_overrides.clear()

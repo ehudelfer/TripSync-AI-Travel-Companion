@@ -137,6 +137,7 @@ app.add_middleware(
     allow_headers=["Content-Type", "Accept"],
 )
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
+app.mount("/sample_data", StaticFiles(directory=ROOT / "sample_data"), name="sample_data")
 templates = Jinja2Templates(directory=ROOT / "templates")
 
 
