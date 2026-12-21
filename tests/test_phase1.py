@@ -12,6 +12,7 @@ from database import Activity, DayPlan, Expense, Trip, initialize_database
 
 @pytest.fixture
 def phase1(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEMO_MODE", "true")
     database = create_engine(
         "sqlite:///" + (tmp_path / "phase1.db").as_posix(),
         connect_args={"check_same_thread": False},

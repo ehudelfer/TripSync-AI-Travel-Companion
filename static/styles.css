@@ -37,6 +37,25 @@ h3 { font-size: 25px; margin: 2px 0; }
 .hero > p:not(.eyebrow):not(.helper) { color: #647d70; max-width: 420px; }
 .hero .helper { margin: 12px 0 0; }
 .home-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.trip-lookup-panel { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 28px; margin-top: 20px; }
+.static-home-grid { margin-top: 18px; }
+.static-trip-details { margin-top: 20px; }
+.static-trip-details[hidden] { display: none; }
+.static-trip-actions { display: flex; gap: 8px; margin-top: 18px; }
+.static-lookup { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--border); }
+.cloud-trip-link { background: #fbfcf9; }
+.cloud-sync-status.error, .lookup-status.error { color: #9c4937; }
+.trip-lookup-panel h2 { display: flex; align-items: center; gap: 9px; }
+.lookup-controls { display: flex; align-items: end; gap: 9px; }
+.lookup-controls input { flex: 1; }
+.lookup-controls button { flex: 0 0 auto; margin: 0; white-space: nowrap; }
+.lookup-status { min-height: 20px; margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+.lookup-status.error { color: #9c4937; }
+.lookup-results { display: grid; align-content: start; gap: 10px; }
+.lookup-result { border: 1px solid var(--border); border-radius: 9px; padding: 14px; background: #fafbf8; }
+.lookup-result h3 { margin: 0 0 4px; font-size: 19px; }
+.lookup-result p { margin: 3px 0; color: var(--muted); font-size: 12px; }
+.lookup-result a { display: inline-block; margin-top: 7px; font-size: 12px; font-weight: 700; }
 .panel, .day-card { background: white; border: 1px solid var(--border); border-radius: 12px; padding: 25px; }
 .stack { display: grid; gap: 14px; }
 .stack > button { justify-self: start; }
@@ -135,6 +154,9 @@ footer span { margin-left: 12px; color: #6d8b7b; font-weight: 700; }
   .header-inner { height: 62px; padding: 0 18px; }
   .shell { padding: 25px 16px 50px; }
   .home-grid { grid-template-columns: 1fr; }
+  .trip-lookup-panel { grid-template-columns: 1fr; gap: 16px; }
+  .lookup-controls { align-items: stretch; flex-direction: column; }
+  .lookup-controls button { width: 100%; }
   .panel, .day-card { padding: 19px; }
   .trip-heading { align-items: start; flex-direction: column; }
   .trip-actions { align-items: stretch; flex-direction: column; }

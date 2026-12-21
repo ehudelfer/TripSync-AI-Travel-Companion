@@ -161,6 +161,23 @@ def canonical_name(value: str) -> str:
     return " ".join(value.split()).casefold()
 
 
+def find_trips_by_participant_email(db, email: str):
+    normalized_email = email.strip().casefold()
+    matches = []
+    for trip in db.scalars(select(Trip).order_by(Trip.id.desc())):
+        try:
+            participants = json.loads(trip.participants_json or "[]")
+        except (TypeError, json.JSONDecodeError):
+            participants = []
+        if any(
+            isinstance(participant, str)
+            and participant.strip().casefold() == normalized_email
+            for participant in participants
+        ):
+            matches.append(trip)
+    return matches
+
+
 def _country_records():
     by_code = {}
     by_name = {}

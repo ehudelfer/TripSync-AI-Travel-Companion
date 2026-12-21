@@ -18,6 +18,7 @@ from travel_links import activity_address, activity_phone, navigation_url, phone
 
 ROOT = Path(__file__).resolve().parent.parent
 PREVIEW_PATH = ROOT / "last_digest_preview.html"
+CREATION_PREVIEW_PATH = ROOT / "last_creation_email_preview.html"
 logger = logging.getLogger(__name__)
 templates = Environment(
     loader=FileSystemLoader(ROOT / "templates"),
@@ -46,7 +47,7 @@ def smtp_settings():
     password = os.getenv("SMTP_PASS", "")
     if not all((host, user, password)):
         if any((host, user, password)):
-            logger.warning("SMTP configuration is incomplete; saving a digest preview instead")
+            logger.warning("SMTP configuration is incomplete; saving an email preview instead")
         return None
     port_text = os.getenv("SMTP_PORT", "").strip() or "587"
     try:
@@ -57,6 +58,36 @@ def smtp_settings():
         raise ValueError("SMTP_PORT must be between 1 and 65535")
     sender = validate_email(user, check_deliverability=False).normalized
     return host, port, sender, password
+
+
+def _deliver_html(subject, html, recipients, settings):
+    host, port, sender, password = settings
+    if not isinstance(recipients, list) or not recipients or not all(
+        isinstance(item, str) for item in recipients
+    ):
+        raise ValueError("At least one valid participant email is required for delivery")
+    recipients = list(dict.fromkeys(
+        validate_email(item, check_deliverability=False).normalized for item in recipients
+    ))
+    message = EmailMessage()
+    message["Subject"] = subject
+    message["From"] = sender
+    message["To"] = ", ".join(recipients)
+    message.set_content("Your TripSync information is available in the HTML part of this email.")
+    message.add_alternative(html, subtype="html")
+    context = ssl.create_default_context()
+    if port == 465:
+        connection = smtplib.SMTP_SSL(host, port, timeout=15, context=context)
+    else:
+        connection = smtplib.SMTP(host, port, timeout=15)
+    with connection as smtp:
+        if port != 465:
+            smtp.starttls(context=context)
+        smtp.login(sender, password)
+        refused = smtp.send_message(message, from_addr=sender, to_addrs=recipients)
+        if refused:
+            raise RuntimeError(f"SMTP rejected {len(refused)} recipient(s); no automatic retry")
+    return recipients
 
 
 def deliver_digest(trip, digest_date, preview_path=None, recipients=None):
@@ -71,33 +102,57 @@ def deliver_digest(trip, digest_date, preview_path=None, recipients=None):
         logger.info("Digest preview saved to %s", path)
         return "previewed"
 
-    host, port, sender, password = settings
     if recipients is None:
         recipients = json.loads(trip.participants_json)
-    if not isinstance(recipients, list) or not recipients or not all(isinstance(item, str) for item in recipients):
-        raise ValueError("At least one valid participant email is required for delivery")
-    recipients = list(dict.fromkeys(
-        validate_email(item, check_deliverability=False).normalized for item in recipients
-    ))
-    message = EmailMessage()
-    message["Subject"] = f"TripSync: {trip.title} — {digest_date.isoformat()}"
-    message["From"] = sender
-    message["To"] = ", ".join(recipients)
-    message.set_content("Your TripSync itinerary is available in the HTML part of this email.")
-    message.add_alternative(html, subtype="html")
-    context = ssl.create_default_context()
-    if port == 465:
-        connection = smtplib.SMTP_SSL(host, port, timeout=15, context=context)
-    else:
-        connection = smtplib.SMTP(host, port, timeout=15)
-    with connection as smtp:
-        if port != 465:
-            smtp.starttls(context=context)
-        smtp.login(sender, password)
-        refused = smtp.send_message(message, from_addr=sender, to_addrs=recipients)
-        if refused:
-            raise RuntimeError(f"SMTP rejected {len(refused)} recipient(s); no automatic retry")
+    _deliver_html(
+        f"TripSync: {trip.title} — {digest_date.isoformat()}",
+        html,
+        recipients,
+        settings,
+    )
     logger.info("Digest sent for trip %s and date %s", trip.id, digest_date)
+    return "sent"
+
+
+def render_trip_created(trip, dashboard_url):
+    countries = json.loads(trip.countries_json or "[]")
+    cities = json.loads(trip.cities_json or "[]")
+    timezones = json.loads(trip.timezones_json or "[]")
+    participants = json.loads(trip.participants_json or "[]")
+    return templates.get_template("email_trip_created.html").render(
+        trip=trip,
+        countries=countries,
+        cities=cities,
+        timezones=timezones or ([trip.timezone] if trip.timezone else []),
+        participants=participants,
+        dashboard_url=dashboard_url,
+    )
+
+
+def deliver_trip_created(trip, dashboard_url, preview_path=None, recipients=None):
+    html = render_trip_created(trip, dashboard_url)
+    if demo_mode():
+        settings = None
+    else:
+        settings = smtp_settings()
+    if settings is None:
+        path = Path(preview_path) if preview_path is not None else CREATION_PREVIEW_PATH
+        path.write_text(html, encoding="utf-8")
+        logger.info("Trip creation email preview saved to %s", path)
+        return "previewed"
+
+    if recipients is None:
+        recipients = json.loads(trip.participants_json)
+    if not recipients:
+        logger.info("Trip creation email skipped for trip %s; no participants are configured", trip.id)
+        return "skipped"
+    _deliver_html(
+        f"TripSync: Your trip '{trip.title}' is ready",
+        html,
+        recipients,
+        settings,
+    )
+    logger.info("Trip creation confirmation sent for trip %s", trip.id)
     return "sent"
 
 

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Your TripSync trip is ready</title></head>
+<body style="font-family:Arial,sans-serif;color:#173c38;line-height:1.5;margin:0;padding:24px;background:#f7f7f2">
+  <div style="max-width:620px;margin:auto;background:#ffffff;border-radius:12px;padding:32px">
+    <p style="color:#53766c;font-size:12px;font-weight:700;letter-spacing:.12em">TRIPSYNC · TRIP CONFIRMED</p>
+    <h1 style="margin-bottom:8px">{{ trip.title }}</h1>
+    <p style="color:#647d70;margin-top:0">Your itinerary is saved and ready to manage.</p>
+    <table role="presentation" style="width:100%;border-collapse:collapse;margin:24px 0">
+      <tr><td style="padding:8px 0;color:#53766c"><strong>Countries</strong></td><td style="padding:8px 0">{{ countries|join(', ') if countries else 'Not specified' }}</td></tr>
+      <tr><td style="padding:8px 0;color:#53766c"><strong>Cities</strong></td><td style="padding:8px 0">{% for city in cities %}{{ city.label or city.name }}{% if not loop.last %}, {% endif %}{% else %}Not specified{% endfor %}</td></tr>
+      <tr><td style="padding:8px 0;color:#53766c"><strong>Dates</strong></td><td style="padding:8px 0">{{ trip.start_date.strftime('%d %b %Y') }} – {{ trip.end_date.strftime('%d %b %Y') }}</td></tr>
+      <tr><td style="padding:8px 0;color:#53766c"><strong>Time zones</strong></td><td style="padding:8px 0">{{ timezones|join(', ') }}</td></tr>
+      <tr><td style="padding:8px 0;color:#53766c"><strong>Participants</strong></td><td style="padding:8px 0">{{ participants|join(', ') if participants else 'No participant emails added' }}</td></tr>
+    </table>
+    <p style="margin:28px 0">
+      <a href="{{ dashboard_url }}" style="display:inline-block;background:#173c38;color:#ffffff;text-decoration:none;border-radius:8px;padding:12px 20px;font-weight:700">Open trip dashboard</a>
+    </p>
+    <p style="font-size:12px;color:#647d70">You can return to this trip from another device by using the same participant email in “Find / Load My Trip by Email” on the TripSync home page.</p>
+  </div>
+</body>
+</html>

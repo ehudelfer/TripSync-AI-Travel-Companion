@@ -1,4 +1,5 @@
 import struct
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -28,10 +29,10 @@ def test_manifest_icons_and_service_worker_are_served():
         assert (manifest["name"], manifest["short_name"], manifest["display"]) == (
             "TripSync", "TripSync", "standalone",
         )
-        assert manifest["start_url"] == "/" and manifest["scope"] == "/"
+        assert manifest["start_url"] == "../" and manifest["scope"] == "../"
         for size in (192, 512):
             icon = next(item for item in manifest["icons"] if item["sizes"] == f"{size}x{size}")
-            response = client.get(icon["src"])
+            response = client.get(f"/static/{icon['src']}")
             assert response.headers["content-type"] == "image/png"
             assert response.content[:8] == b"\x89PNG\r\n\x1a\n"
             assert struct.unpack(">II", response.content[16:24]) == (size, size)
@@ -40,7 +41,8 @@ def test_manifest_icons_and_service_worker_are_served():
         assert "javascript" in worker.headers["content-type"]
         assert worker.headers["service-worker-allowed"] == "/"
         assert worker.headers["cache-control"] == "no-cache"
-        assert 'tripsync-shell-v7' in worker.text
+        assert 'tripsync-shell-v9' in worker.text
+        assert "registration.scope" in worker.text
         assert "await fetch(request)" in worker.text
     finally:
         client.close()
@@ -73,3 +75,21 @@ def test_dashboard_icons_have_self_contained_dimensions():
         client.close()
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+def test_github_pages_app_and_firebase_modular_sdk_are_available():
+    repository = Path(__file__).resolve().parent.parent
+    page = (repository / "index.html").read_text(encoding="utf-8")
+    script = (repository / "static" / "app.js").read_text(encoding="utf-8")
+    config = (repository / "static" / "firebase-config.js").read_text(encoding="utf-8")
+    worker = (repository / "service-worker.js").read_text(encoding="utf-8")
+
+    assert 'data-static-app' in page
+    assert 'href="./static/manifest.json"' in page
+    assert 'data-static-trip-form' in page and 'data-static-lookup' in page
+    assert "firebasejs/10.14.1/firebase-app.js" in script
+    assert "firebasejs/10.14.1/firebase-database.js" in script
+    for operation in ("ref", "onValue", "set", "push", "update", "remove"):
+        assert f"firebase.{operation}(" in script
+    assert 'databaseURL: "https://tripsync-37cbe-default-rtdb.europe-west1.firebasedatabase.app"' in config
+    assert 'importScripts("./static/service-worker.js")' in worker

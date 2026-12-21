@@ -6,7 +6,7 @@ TripSync is a standalone web application in development for planning and managin
 
 Designed for real trips beyond the classroom, TripSync aims to reduce repetitive data entry, keep everyone on the same page, and deliver useful information at the right moment—even when connectivity is limited.
 
-Trip planning, background enrichment, SMTP briefings, calendar export, and installable offline itinerary viewing are available. Direct Google Calendar synchronization and multi-user accounts are not yet implemented.
+Trip planning, background enrichment, SMTP briefings, calendar export, Firebase cloud trip snapshots, GitHub Pages access, and installable offline itinerary viewing are available. Direct Google Calendar synchronization and authenticated multi-user accounts are not yet implemented.
 
 ## Key features
 
@@ -16,12 +16,14 @@ Trip planning, background enrichment, SMTP briefings, calendar export, and insta
 - **Sparse, context-aware forms:** New entries require only a title and item type. Time, contacts, booking details, and projected cost are optional. Accommodation/rental fields and booking fields expand only when relevant, while all optional fields remain manually available.
 - **Projected expense planning:** Review per-item projections, per-day totals, item-type rollups, and the existing trip-wide recorded-expense breakdown by currency without exchange-rate conversion.
 - **Trip planning:** Add multiple countries and cities with database-backed, deduplicated autocomplete chips, assign a country and city to each day, and organize dates, activities, and participants. Multi-user accounts and synchronization are planned.
+- **Email-based trip access:** A new trip creates a background confirmation email for its participant addresses. On another browser or device, use **Find / Load My Trip by Email** to retrieve matching trips by a trimmed, case-insensitive participant email lookup.
 - **Destination search:** City search is restricted to the currently selected countries. Suggestions are deduplicated using city, region, and country metadata, and removing a country clears its selected cities. Search uses the Open-Meteo geocoding service and sends the entered search text and selected country codes to that service; it requires internet access. Location data is based on [GeoNames](https://www.geonames.org/).
 - **Automatic time zones:** The trip's primary and applicable IANA zones are derived from selected countries using the installed IANA `zone.tab` data. There is no manual time-zone picker. For multi-zone countries, the first IANA country zone is the deterministic primary; zones from other selected countries are included in the read-only summary. `Etc/UTC` is the documented fallback only when a country has no IANA-specific entry.
 - **Automated itinerary enrichment:** Background refreshes attach address, phone, website, visitor summary, hours/notes, source links, confidence, and deterministic Google Maps/Waze directions between consecutive items. Demo/offline fallbacks are clearly labeled and unverified.
 - **Expense tracking:** Record expenses and review breakdowns by **Food, Transportation, Accommodation, Leisure,** and **Other**.
-- **Calendar and email coordination:** Download a portable `.ics` itinerary for calendar import and send scheduled SMTP email briefings. Direct Google Calendar synchronization is planned.
+- **Calendar and email coordination:** Download a portable `.ics` itinerary for calendar import, receive a trip-creation confirmation, and send scheduled SMTP email briefings. Direct Google Calendar synchronization is planned.
 - **Mobile installation and offline viewing:** Install the PWA on supported devices and read recently opened itineraries without a connection.
+- **Shared cloud trips:** The local dashboard publishes full itinerary snapshots to Firebase Realtime Database, while the repository-root GitHub Pages frontend creates, retrieves, renames, and removes trips in the same `trips/{id}` namespace.
 - **Sample trip:** Load a deterministic three-day Rome and Zurich itinerary without API keys. Weather and advice in the sample are illustrative, not live forecasts.
 
 ## Autonomous background agents
@@ -51,9 +53,9 @@ The scheduler accounts for the trip's time zone, including daylight-saving chang
 
 ## System architecture
 
-The FastAPI application renders the itinerary interface and handles form submissions. SQLAlchemy persists trips in a local SQLite database. A service worker caches static assets and recent itinerary snapshots; the first three agents run as in-process background tasks, and a separate scheduler dispatches email or previews. Direct calendar API synchronization is planned.
+The FastAPI application renders the itinerary interface and handles form submissions. SQLAlchemy persists local trips in SQLite. The browser publishes each opened local dashboard's full `/api/trips/{id}/itinerary` snapshot to Firebase Realtime Database, making it visible to the static GitHub Pages frontend and other devices. A scope-aware service worker caches static assets and recent pages at either the site root or a GitHub Pages repository subpath. The first three agents run as in-process background tasks, and a separate scheduler dispatches email or previews. Direct calendar API synchronization is planned.
 
-Creating a trip validates and persists the selected countries, cities, and derived IANA zones, creates one `DayPlan` for every date, and redirects with HTTP 303 to `/trips/{id}`. The trip page is the dashboard. Each `DayPlan` owns ordered `Activity` records; the `item_type` field identifies `destination`, `attraction`, or `accommodation` while retaining compatibility with existing activity endpoints and calendar/email consumers.
+Creating a trip validates and persists the selected countries, cities, and derived IANA zones, creates one `DayPlan` for every date, schedules a non-blocking confirmation email, and redirects with HTTP 303 to `/trips/{id}`. The trip page is the dashboard. The confirmation includes the trip places, dates, IANA zones, participants, and an absolute dashboard link. SMTP failures are logged without changing the saved trip or redirect. The home page also provides an inline, normalized participant-email lookup so users can open one or more saved trips from another device. Each `DayPlan` owns ordered `Activity` records; the `item_type` field identifies `destination`, `attraction`, or `accommodation` while retaining compatibility with existing activity endpoints and calendar/email consumers.
 
 Each day now has `cities_json`, a backward-compatible ordered list seeded from the legacy `city` column during migration. Existing day behavior continues to expose the first city through `DayPlan.city`; newer clients use the complete list. Day-city chips only allow cities already selected for the trip, and removing a day city clears item city tags that no longer exist. Item `city_tag` is optional, so transit or inter-city entries can remain unassigned.
 
@@ -173,7 +175,9 @@ OpenStreetMap data © [OpenStreetMap contributors](https://www.openstreetmap.org
 
 The public [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/) limits use to one request per second and requires caching and identification. TripSync uses an in-memory cache and rate limiter in **one process only**; do not run multiple workers or instances against the public service. Avoid bulk use, and configure `NOMINATIM_URL` for an appropriate self-hosted or authorized service if necessary. Cache is lost on restart. FastAPI background tasks are not durable: a server restart can interrupt them; press **Sync live weather & trip data** to retry.
 
-For email delivery, set `DEMO_MODE=false`, `SMTP_HOST`, `SMTP_USER` (an email address used as the sender and login), and `SMTP_PASS`. `SMTP_PORT` defaults to 587 with STARTTLS; port 465 uses implicit TLS. Other ports also require STARTTLS. In demo mode or with incomplete SMTP settings, a digest is saved as `last_digest_preview.html` rather than sent. The preview and exported calendars can contain private contacts and booking details; keep them private. The preview is ignored by Git. `GOOGLE_CALENDAR_CREDENTIALS` is a placeholder for future API integration.
+For email delivery, set `DEMO_MODE=false`, `SMTP_HOST`, `SMTP_USER` (an email address used as the sender and login), and `SMTP_PASS`. `SMTP_PORT` defaults to 587 with STARTTLS; port 465 uses implicit TLS. Other ports also require STARTTLS. In demo mode or with incomplete SMTP settings, a trip-creation confirmation is saved as `last_creation_email_preview.html`, and a digest is saved as `last_digest_preview.html`, rather than sent. The previews and exported calendars can contain private contacts and booking details; keep them private. Both previews are ignored by Git. `GOOGLE_CALENDAR_CREDENTIALS` is a placeholder for future API integration.
+
+Firebase cloud access uses the public browser configuration in `static/firebase-config.js` and Firebase Web SDK v10+ modules loaded from the Google CDN. The Realtime Database instance must permit reads and writes for the deployment's intended audience; otherwise the app keeps local behavior available and reports cloud-sync failures inline. Firebase Web App keys identify the project and are not server credentials, but a production deployment should use authentication and restrictive database rules rather than public read/write access.
 
 ### 4. Run the application
 
@@ -184,6 +188,8 @@ uvicorn main:app --reload
 ```
 
 Open `http://127.0.0.1:8000` in a browser and select **Load Sample Trip**, or create a trip. Expand **Logistics & Stay** to add and edit activities or the day's city and theme; use **Expenses** to manage expenses. Each sample load creates a separate trip. Expenses must be positive; daily totals and category breakdowns are grouped by currency without exchange-rate conversion. New trips may span up to 366 days.
+
+The same repository also contains a static `index.html` for GitHub Pages. Enable Pages from the repository root, then open `https://ehudelfer.github.io/TripSync-AI-Travel-Companion/`. That interface uses Firebase for shared trip creation, retrieval by participant email, read-only itinerary detail, rename, and deletion. Local Python-created trips appear there after their dashboard is opened while the browser is connected.
 
 Choose at least one country using the empty-input country autocomplete. Results are queried from the normalized SQLite country catalog as you type; the catalog and IANA mappings are seeded idempotently with uniqueness constraints by code and normalized name. Add or remove chips with the mouse or keyboard. The full country list is never rendered or returned for an empty query.
 
@@ -209,6 +215,8 @@ Service workers and installation require HTTPS, or `localhost` on the device its
 
 - **Android:** Open the HTTPS site in a supported browser and choose **Install app** or **Add to Home screen** from its menu.
 - **iPhone/iPad:** Open the HTTPS site in Safari, tap **Share**, then **Add to Home Screen**.
+
+The manifest, icons, service worker, and asset URLs are relative to the deployment scope, so installation works both from a local root (`/`) and the GitHub Pages repository subpath (`/TripSync-AI-Travel-Companion/`). The latest cloud list is retained in browser local storage as a fallback if Firebase cannot be reached; the service worker caches the app shell and recently opened pages.
 
 While connected, open each trip you want to take offline and wait for it to load. TripSync saves the home page and up to 20 recent itinerary HTML/API responses on that device. Offline, the home page links to saved trips; an unvisited or evicted trip shows an offline message. Cached pages are marked as potentially stale and are read-only: edits are not queued. Reconnect and reload before editing. Weather refreshes, search, calendar export, and external maps require connectivity.
 

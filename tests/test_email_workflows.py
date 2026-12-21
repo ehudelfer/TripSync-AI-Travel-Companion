@@ -1,0 +1,190 @@
+import json
+import logging
+from datetime import date
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+
+import main
+from agents import briefing_agent
+from database import Base, Trip, find_trips_by_participant_email
+
+
+@pytest.fixture
+def email_app(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEMO_MODE", "true")
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    monkeypatch.delenv("SMTP_USER", raising=False)
+    monkeypatch.delenv("SMTP_PASS", raising=False)
+    monkeypatch.setattr(
+        briefing_agent,
+        "CREATION_PREVIEW_PATH",
+        tmp_path / "last_creation_email_preview.html",
+    )
+    monkeypatch.setattr(main, "refresh_trip", lambda *_args, **_kwargs: None)
+
+    engine = create_engine(
+        "sqlite:///" + (tmp_path / "email-workflows.db").as_posix(),
+        connect_args={"check_same_thread": False},
+    )
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, expire_on_commit=False)
+
+    def override_db():
+        with sessions() as session:
+            yield session
+
+    main.app.dependency_overrides[main.get_db] = override_db
+    client = TestClient(main.app)
+    yield client, sessions, tmp_path
+    client.close()
+    main.app.dependency_overrides.clear()
+    engine.dispose()
+
+
+def trip_form(title="Summer trip", participants="Traveler@Example.com"):
+    return {
+        "title": title,
+        "destination": "Rome",
+        "countries": ["ITALY"],
+        "start_date": "2027-06-01",
+        "end_date": "2027-06-03",
+        "participants": participants,
+    }
+
+
+def test_trip_creation_generates_confirmation_preview_without_blocking_redirect(email_app):
+    client, sessions, tmp_path = email_app
+
+    response = client.post("/trips", data=trip_form(), follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/trips/1"
+    preview = (tmp_path / "last_creation_email_preview.html").read_text(encoding="utf-8")
+    assert "Summer trip" in preview
+    assert "ITALY" in preview and "Rome" in preview
+    assert "01 Jun 2027" in preview and "03 Jun 2027" in preview
+    assert "Europe/Rome" in preview
+    assert "Traveler@example.com" in preview
+    assert "http://testserver/trips/1" in preview
+    with sessions() as session:
+        assert session.scalar(select(Trip)).id == 1
+
+
+def test_smtp_failure_is_logged_but_trip_creation_still_redirects(
+    email_app, monkeypatch, caplog
+):
+    client, sessions, _ = email_app
+    monkeypatch.setenv("DEMO_MODE", "false")
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.org")
+    monkeypatch.setenv("SMTP_PORT", "587")
+    monkeypatch.setenv("SMTP_USER", "sender@example.org")
+    monkeypatch.setenv("SMTP_PASS", "secret")
+
+    def fail_smtp(*_args, **_kwargs):
+        raise OSError("network unavailable")
+
+    monkeypatch.setattr(briefing_agent.smtplib, "SMTP", fail_smtp)
+    with caplog.at_level(logging.ERROR, logger="main"):
+        response = client.post("/trips", data=trip_form(), follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/trips/1"
+    assert "Trip creation email failed for trip 1" in caplog.text
+    assert "network unavailable" in caplog.text
+    with sessions() as session:
+        assert session.scalar(select(Trip)).title == "Summer trip"
+
+
+def test_lookup_matches_trimmed_email_case_insensitively_and_returns_multiple_trips(email_app):
+    client, _sessions, _tmp_path = email_app
+    first = client.post(
+        "/trips", data=trip_form("First trip", "owner@example.com"), follow_redirects=False
+    )
+    second = client.post(
+        "/trips", data=trip_form("Second trip", "owner@example.com"), follow_redirects=False
+    )
+    assert first.status_code == second.status_code == 303
+
+    response = client.post(
+        "/trips/lookup",
+        data={"email": "  OWNER@EXAMPLE.COM  "},
+        headers={"accept": "application/json"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["email"] == "OWNER@example.com"
+    assert payload["count"] == 2
+    assert [item["title"] for item in payload["trips"]] == ["Second trip", "First trip"]
+    assert all(item["url"].startswith("/trips/") for item in payload["trips"])
+    assert payload["trips"][0]["countries"] == ["ITALY"]
+    assert payload["trips"][0]["cities"][0]["name"] == "Rome"
+
+
+def test_lookup_handles_no_results_and_malformed_email_inputs(email_app):
+    client, _sessions, _tmp_path = email_app
+    client.post("/trips", data=trip_form(), follow_redirects=False)
+
+    missing = client.get(
+        "/api/trips/by-email",
+        params={"email": "missing@example.com"},
+    )
+    assert missing.status_code == 200
+    assert missing.json() == {
+        "email": "missing@example.com",
+        "count": 0,
+        "trips": [],
+    }
+
+    for malformed in ("", "   ", "not-an-email", "a@-example.com"):
+        response = client.post(
+            "/trips/lookup",
+            data={"email": malformed},
+            headers={"accept": "application/json"},
+        )
+        assert response.status_code == 422
+        assert response.json()["errors"] == [{
+            "field": "email",
+            "message": "Enter a valid email address",
+        }]
+
+
+def test_database_lookup_uses_exact_normalized_participants(email_app):
+    _client, sessions, _tmp_path = email_app
+    with sessions() as session:
+        session.add_all([
+            Trip(
+                title="Exact",
+                destination="Rome",
+                start_date=date(2027, 1, 1),
+                end_date=date(2027, 1, 2),
+                timezone="Europe/Rome",
+                participants_json=json.dumps(["Owner@Example.com"]),
+            ),
+            Trip(
+                title="Substring",
+                destination="Paris",
+                start_date=date(2027, 2, 1),
+                end_date=date(2027, 2, 2),
+                timezone="Europe/Paris",
+                participants_json=json.dumps(["other-owner@example.com"]),
+            ),
+        ])
+        session.commit()
+
+        matches = find_trips_by_participant_email(session, " owner@example.COM ")
+
+    assert [trip.title for trip in matches] == ["Exact"]
+
+
+def test_home_page_exposes_email_lookup_ui(email_app):
+    client, _sessions, _tmp_path = email_app
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "Find / Load My Trip by Email" in page.text
+    assert 'action="/trips/lookup"' in page.text
+    assert 'placeholder="you@example.com"' in page.text
+    assert "No trips found for this email address" in client.get("/static/app.js").text

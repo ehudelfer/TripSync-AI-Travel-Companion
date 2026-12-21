@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#153f3d">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="TripSync">
+  <title>TripSync | Cloud Trips</title>
+  <link rel="manifest" href="./static/manifest.json">
+  <link rel="apple-touch-icon" href="./static/icon-192.png">
+  <link rel="stylesheet" href="./static/styles.css">
+  <script src="./static/app.js" defer></script>
+</head>
+<body>
+<div class="offline-notice" id="offline-notice" role="status" hidden></div>
+<header class="site-header">
+  <div class="header-inner">
+    <a class="brand" href="./">trip<span>sync</span><span class="brand-dot">.</span></a>
+    <span class="header-note">CLOUD TRIPS · EVERY DEVICE</span>
+  </div>
+</header>
+<main class="shell" data-static-app>
+  <section class="hero">
+    <p class="eyebrow">YOUR TRIPS, WHEREVER YOU ARE</p>
+    <h1>More memories.<br><em>Always in sync.</em></h1>
+    <p>Create or retrieve your TripSync itinerary on GitHub Pages. Full trip snapshots are shared through Firebase Realtime Database.</p>
+  </section>
+  <p class="helper cloud-sync-status" data-static-status role="status">Connecting to Firebase...</p>
+  <section class="home-grid static-home-grid">
+    <div class="panel">
+      <p class="eyebrow">MAKE IT YOURS</p>
+      <h2>Plan a cloud trip</h2>
+      <form class="stack" data-static-trip-form>
+        <label>Trip name <input name="title" maxlength="200" placeholder="Our summer getaway" required></label>
+        <label>Countries <input name="countries" maxlength="500" placeholder="Italy, Switzerland" required></label>
+        <label>Cities <input name="cities" maxlength="500" placeholder="Rome, Zurich" required></label>
+        <div class="form-grid">
+          <label>Start date <input type="date" name="start_date" required></label>
+          <label>End date <input type="date" name="end_date" required></label>
+        </div>
+        <label>Participant emails <textarea name="participants" rows="2" placeholder="alex@example.com, sam@example.com" required></textarea></label>
+        <button type="submit">Save cloud trip <span aria-hidden="true">→</span></button>
+      </form>
+    </div>
+    <div class="panel">
+      <p class="eyebrow">READY WHEN YOU ARE</p>
+      <h2>Your shared trips</h2>
+      <div data-static-trip-list></div>
+      <form class="lookup-form static-lookup" data-static-lookup>
+        <label for="static-email">Find trips by participant email</label>
+        <div class="lookup-controls">
+          <input id="static-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required>
+          <button type="submit">Find trips</button>
+        </div>
+      </form>
+    </div>
+  </section>
+  <section class="panel static-trip-details" data-static-trip-details hidden></section>
+</main>
+<footer>TripSync · Cloud-backed on GitHub Pages · Offline shell and latest viewed snapshots cached on this device</footer>
+</body>
+</html>

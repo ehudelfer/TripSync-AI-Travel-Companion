@@ -31,11 +31,12 @@ from database import (
     SessionLocal,
     Trip,
     canonical_name,
+    find_trips_by_participant_email,
     initialize_database,
     seed_country_catalog,
 )
 from agents import refresh_trip
-from agents.briefing_agent import export_calendar
+from agents.briefing_agent import deliver_trip_created, export_calendar
 from travel_links import (
     activity_address,
     activity_phone,
@@ -247,6 +248,19 @@ def schedule_refresh(db: Session, tasks: BackgroundTasks, trip_id: int):
     tasks.add_task(refresh_trip, sessionmaker(bind=db.get_bind()), trip_id, generation)
 
 
+def dispatch_creation_email(session_factory: sessionmaker, trip_id: int, dashboard_url: str):
+    try:
+        with session_factory() as db:
+            trip = db.get(Trip, trip_id)
+            if trip is None:
+                logger.warning("Trip %s was deleted before its confirmation email could be sent", trip_id)
+                return
+            status = deliver_trip_created(trip, dashboard_url)
+        logger.info("Trip %s creation email result: %s", trip_id, status)
+    except Exception:
+        logger.exception("Trip creation email failed for trip %s; the trip was already saved", trip_id)
+
+
 @app.post("/trips/{trip_id}/refresh-agents")
 def refresh_agents(trip_id: int, tasks: BackgroundTasks, db: Session = Depends(get_db)):
     trip_or_404(db, trip_id)
@@ -393,6 +407,65 @@ def list_countries(q: str = Query("", max_length=100), db: Session = Depends(get
         .limit(20)
     ).all()
     return [{"code": record.code, "name": record.name} for record in records]
+
+
+def normalize_lookup_email(value: str) -> str:
+    email = value.strip()
+    if not email or len(email) > 320:
+        raise HTTPException(
+            status_code=422,
+            detail={"field": "email", "message": "Enter a valid email address"},
+        )
+    try:
+        return validate_email(email, check_deliverability=False).normalized
+    except EmailNotValidError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"field": "email", "message": "Enter a valid email address"},
+        ) from exc
+
+
+def stored_list(value: str) -> list:
+    try:
+        parsed = json.loads(value or "[]")
+    except (TypeError, json.JSONDecodeError):
+        return []
+    return parsed if isinstance(parsed, list) else []
+
+
+def trip_lookup_response(value: str, db: Session):
+    email = normalize_lookup_email(value)
+    matches = find_trips_by_participant_email(db, email)
+    return {
+        "email": email,
+        "count": len(matches),
+        "trips": [{
+            "id": trip.id,
+            "title": trip.title,
+            "destination": trip.destination,
+            "countries": stored_list(trip.countries_json),
+            "cities": stored_list(trip.cities_json),
+            "start_date": trip.start_date.isoformat(),
+            "end_date": trip.end_date.isoformat(),
+            "url": f"/trips/{trip.id}",
+        } for trip in matches],
+    }
+
+
+@app.post("/trips/lookup")
+def lookup_trips_by_email(
+    email: str = Form(...),
+    db: Session = Depends(get_db),
+):
+    return trip_lookup_response(email, db)
+
+
+@app.get("/api/trips/by-email")
+def api_lookup_trips_by_email(
+    email: str = Query(..., max_length=320),
+    db: Session = Depends(get_db),
+):
+    return trip_lookup_response(email, db)
 
 
 @app.get("/api/timezones")
@@ -643,6 +716,7 @@ def delete_trip(trip_id: int, db: Session = Depends(get_db)):
 @app.post("/trips")
 def create_trip(
     tasks: BackgroundTasks,
+    request: Request,
     title: str = Form(..., min_length=1, max_length=200),
     destination: str = Form("", max_length=200),
     start_date: date = Form(...),
@@ -690,6 +764,13 @@ def create_trip(
     db.add(trip)
     db.flush()
     trip_id = trip.id
+    dashboard_url = str(request.base_url).rstrip("/") + f"/trips/{trip_id}"
+    tasks.add_task(
+        dispatch_creation_email,
+        sessionmaker(bind=db.get_bind()),
+        trip_id,
+        dashboard_url,
+    )
     schedule_refresh(db, tasks, trip_id)
     return redirect_to_trip(trip_id)
 

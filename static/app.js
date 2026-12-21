@@ -1,5 +1,175 @@
 const offlineNotice = document.getElementById("offline-notice");
 const offlineSnapshot = document.body.dataset.offlineSnapshot === "true";
+const CLOUD_CACHE_KEY = "tripsync-cloud-snapshots-v1";
+const PUBLIC_APP_URL = "https://ehudelfer.github.io/TripSync-AI-Travel-Companion/";
+let cloudStore;
+
+async function loadFirebase() {
+  if (!cloudStore) {
+    cloudStore = Promise.all([
+      import("https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js"),
+      import("https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js"),
+      import("./firebase-config.js"),
+    ]).then(([appModule, databaseModule, configModule]) => {
+      const app = appModule.getApps().length
+        ? appModule.getApp()
+        : appModule.initializeApp(configModule.firebaseConfig);
+      return {
+        database: databaseModule.getDatabase(app),
+        ...databaseModule,
+      };
+    });
+  }
+  return cloudStore;
+}
+
+function normalizeEmail(value) {
+  return String(value || "").trim().toLocaleLowerCase();
+}
+
+function cacheCloudTrips(trips) {
+  try {
+    localStorage.setItem(CLOUD_CACHE_KEY, JSON.stringify(trips));
+  } catch (error) {
+    console.warn("Could not cache cloud trip snapshots", error);
+  }
+}
+
+function readCachedCloudTrips() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CLOUD_CACHE_KEY) || "[]");
+    return Array.isArray(saved) ? saved : [];
+  } catch (error) {
+    console.warn("Could not read cached cloud trip snapshots", error);
+    return [];
+  }
+}
+
+function cloudTripsFromSnapshot(snapshot) {
+  const value = snapshot.val();
+  if (!value || typeof value !== "object") return [];
+  return Object.entries(value).map(([id, trip]) => ({ ...trip, cloud_id: id }))
+    .filter((trip) => trip && trip.title)
+    .sort((left, right) => String(right.updatedAt || "").localeCompare(
+      String(left.updatedAt || "")
+    ));
+}
+
+function participantEmails(trip) {
+  const participants = Array.isArray(trip.participants) ? trip.participants : [];
+  return participants.map(normalizeEmail).filter(Boolean);
+}
+
+function cityNames(trip) {
+  const cities = Array.isArray(trip.cities) ? trip.cities : [];
+  return cities.map((city) => (
+    typeof city === "string" ? city : city?.label || city?.name
+  )).filter(Boolean);
+}
+
+function cloudTripUrl(trip, staticMode = false) {
+  if (!staticMode && Number.isInteger(Number(trip.id)) && trip.source === "local") {
+    return `/trips/${trip.id}`;
+  }
+  if (staticMode) {
+    const url = new URL(window.location.href);
+    url.search = new URLSearchParams({ trip: String(trip.cloud_id || trip.id) });
+    return url.toString();
+  }
+  return `${PUBLIC_APP_URL}?${new URLSearchParams({ trip: String(trip.cloud_id || trip.id) })}`;
+}
+
+function appendCloudTripCard(container, trip, staticMode = false) {
+  const card = document.createElement("a");
+  card.className = "trip-link cloud-trip-link";
+  card.href = cloudTripUrl(trip, staticMode);
+  const details = document.createElement("span");
+  const title = document.createElement("strong");
+  title.textContent = trip.title;
+  const meta = document.createElement("small");
+  const places = [trip.destination || "", ...cityNames(trip)].filter(Boolean);
+  meta.textContent = `${places[0] || "Trip"} · ${trip.start_date || ""} – ${trip.end_date || ""}`;
+  details.append(title, meta);
+  const arrow = document.createElement("span");
+  arrow.setAttribute("aria-hidden", "true");
+  arrow.textContent = "☁ ↗";
+  card.append(details, arrow);
+  container.append(card);
+}
+
+async function publishLocalTripToCloud() {
+  const tripId = document.body.dataset.localTripId;
+  if (!tripId) return;
+  const status = document.querySelector("[data-agent-status]");
+  try {
+    const response = await fetch(`/api/trips/${encodeURIComponent(tripId)}/itinerary`, {
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const trip = await response.json();
+    const firebase = await loadFirebase();
+    await firebase.set(firebase.ref(firebase.database, `trips/${tripId}`), {
+      ...trip,
+      source: "local",
+      cloud_id: tripId,
+      dashboard_url: `${window.location.origin}/trips/${tripId}`,
+      updatedAt: new Date().toISOString(),
+    });
+    if (status) status.dataset.cloudStatus = "synced";
+  } catch (error) {
+    console.warn("Trip cloud synchronization unavailable", error);
+  }
+}
+
+async function connectCloudTripList() {
+  const container = document.querySelector("[data-cloud-trip-list]");
+  const status = document.querySelector("[data-cloud-sync-status]");
+  if (!container && !status) return;
+  const cached = readCachedCloudTrips();
+  if (cached.length && container) {
+    container.replaceChildren();
+    cached.forEach((trip) => appendCloudTripCard(container, trip));
+  }
+  try {
+    const firebase = await loadFirebase();
+    firebase.onValue(firebase.ref(firebase.database, "trips"), (snapshot) => {
+      const trips = cloudTripsFromSnapshot(snapshot);
+      cacheCloudTrips(trips);
+      if (container) {
+        container.replaceChildren();
+        trips.forEach((trip) => appendCloudTripCard(container, trip));
+      }
+      if (status) {
+        status.textContent = trips.length
+          ? `${trips.length} cloud trip${trips.length === 1 ? "" : "s"} available.`
+          : "Cloud sync is ready. New trips will be available on other devices.";
+      }
+    }, (error) => {
+      if (status) status.textContent = "Cloud sync is unavailable; local trips still work.";
+      console.warn("Firebase trip subscription failed", error);
+    });
+  } catch (error) {
+    if (status) status.textContent = "Cloud sync is unavailable; local trips still work.";
+    console.warn("Firebase could not initialize", error);
+  }
+}
+
+async function searchCloudTrips(email) {
+  const normalized = normalizeEmail(email);
+  try {
+    const firebase = await loadFirebase();
+    const snapshot = await firebase.get(firebase.ref(firebase.database, "trips"));
+    return cloudTripsFromSnapshot(snapshot).filter(
+      (trip) => participantEmails(trip).includes(normalized)
+    );
+  } catch (error) {
+    console.warn("Cloud trip lookup unavailable", error);
+    return readCachedCloudTrips().filter(
+      (trip) => participantEmails(trip).includes(normalized)
+    );
+  }
+}
 
 function updateOfflineState() {
   const offline = offlineSnapshot || !navigator.onLine;
@@ -25,6 +195,294 @@ function updateOfflineState() {
 window.addEventListener("online", updateOfflineState);
 window.addEventListener("offline", updateOfflineState);
 updateOfflineState();
+connectCloudTripList();
+publishLocalTripToCloud();
+
+const tripLookupForm = document.querySelector("[data-trip-lookup]");
+if (tripLookupForm) {
+  const status = document.getElementById("lookup-status");
+  const results = document.querySelector("[data-trip-lookup-results]");
+  const submit = tripLookupForm.querySelector('button[type="submit"]');
+  tripLookupForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    status.textContent = "Looking for your trips...";
+    status.classList.remove("error");
+    results.replaceChildren();
+    submit.disabled = true;
+    try {
+      const responsePromise = fetch(tripLookupForm.action, {
+        method: "POST",
+        body: new FormData(tripLookupForm),
+        headers: { Accept: "application/json" },
+      });
+      const cloudPromise = searchCloudTrips(tripLookupForm.elements.email.value);
+      const response = await responsePromise;
+      const payload = await response.json();
+      if (!response.ok) {
+        const error = payload.errors?.find((item) => item.field === "email");
+        throw new Error(error?.message || payload.detail || "Could not find trips. Try again.");
+      }
+      const cloudTrips = await cloudPromise;
+      const combined = [...payload.trips];
+      cloudTrips.forEach((trip) => {
+        if (!combined.some((item) => String(item.id) === String(trip.id))) {
+          combined.push({
+            ...trip,
+            url: cloudTripUrl(trip),
+          });
+        }
+      });
+      if (!combined.length) {
+        status.textContent = "No trips found for this email address.";
+        return;
+      }
+      status.textContent = `${combined.length} trip${combined.length === 1 ? "" : "s"} found.`;
+      combined.forEach((trip) => {
+        const card = document.createElement("article");
+        card.className = "lookup-result";
+        const heading = document.createElement("h3");
+        heading.textContent = trip.title;
+        card.append(heading);
+        const places = document.createElement("p");
+        const cities = cityNames(trip);
+        const countries = Array.isArray(trip.countries) ? trip.countries : [];
+        places.textContent = cities.length
+          ? `${countries.join(" · ")} — ${cities.join(" · ")}`
+          : trip.destination;
+        card.append(places);
+        const dates = document.createElement("p");
+        dates.textContent = `${trip.start_date} – ${trip.end_date}`;
+        card.append(dates);
+        const link = document.createElement("a");
+        link.href = trip.url;
+        link.textContent = "Open trip dashboard ↗";
+        card.append(link);
+        results.append(card);
+      });
+    } catch (error) {
+      status.textContent = error.message || "Trip lookup is unavailable. Try again.";
+      status.classList.add("error");
+    } finally {
+      submit.disabled = false;
+    }
+  });
+}
+
+function setStaticStatus(message, isError = false) {
+  const status = document.querySelector("[data-static-status]");
+  if (!status) return;
+  status.textContent = message;
+  status.classList.toggle("error", isError);
+}
+
+function renderStaticTripDetails(trip) {
+  const panel = document.querySelector("[data-static-trip-details]");
+  if (!panel) return;
+  panel.replaceChildren();
+  if (!trip) {
+    panel.hidden = true;
+    return;
+  }
+  panel.hidden = false;
+  const heading = document.createElement("h2");
+  heading.textContent = trip.title;
+  panel.append(heading);
+  const summary = document.createElement("p");
+  summary.className = "muted";
+  summary.textContent = `${trip.destination || cityNames(trip).join(" · ")} · ${trip.start_date || ""} – ${trip.end_date || ""}`;
+  panel.append(summary);
+  const zones = document.createElement("p");
+  zones.textContent = `Time zones: ${(Array.isArray(trip.timezones) ? trip.timezones : [trip.timezone]).filter(Boolean).join(", ")}`;
+  panel.append(zones);
+  const participants = document.createElement("p");
+  participants.textContent = `Participants: ${(Array.isArray(trip.participants) ? trip.participants : []).join(", ") || "None"}`;
+  panel.append(participants);
+  const days = Array.isArray(trip.days) ? trip.days : [];
+  days.forEach((day) => {
+    const dayCard = document.createElement("article");
+    dayCard.className = "lookup-result";
+    const title = document.createElement("h3");
+    title.textContent = `${day.date || ""}${day.name || day.theme ? ` · ${day.name || day.theme}` : ""}`;
+    dayCard.append(title);
+    const activities = Array.isArray(day.activities) ? day.activities : [];
+    activities.forEach((activity) => {
+      const item = document.createElement("p");
+      item.textContent = `${activity.time || "Any time"} · ${activity.title}`;
+      dayCard.append(item);
+    });
+    if (!activities.length) {
+      const empty = document.createElement("p");
+      empty.textContent = "No itinerary items are included in this snapshot.";
+      dayCard.append(empty);
+    }
+    panel.append(dayCard);
+  });
+  const actions = document.createElement("div");
+  actions.className = "static-trip-actions";
+  const rename = document.createElement("button");
+  rename.type = "button";
+  rename.className = "secondary";
+  rename.textContent = "Rename trip";
+  rename.dataset.staticRename = "";
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "danger";
+  remove.textContent = "Delete cloud trip";
+  remove.dataset.staticDelete = "";
+  actions.append(rename, remove);
+  panel.append(actions);
+}
+
+async function initializeStaticCloudApp() {
+  const appRoot = document.querySelector("[data-static-app]");
+  if (!appRoot) return;
+  const form = appRoot.querySelector("[data-static-trip-form]");
+  const list = appRoot.querySelector("[data-static-trip-list]");
+  const lookup = appRoot.querySelector("[data-static-lookup]");
+  const details = appRoot.querySelector("[data-static-trip-details]");
+  let allTrips = readCachedCloudTrips();
+  let selectedId = new URL(window.location.href).searchParams.get("trip");
+
+  function render() {
+    list.replaceChildren();
+    allTrips.forEach((trip) => appendCloudTripCard(list, trip, true));
+    renderStaticTripDetails(
+      allTrips.find((trip) => String(trip.cloud_id || trip.id) === String(selectedId))
+    );
+  }
+
+  render();
+  setStaticStatus(
+    offlineSnapshot || !navigator.onLine
+      ? "Offline: showing saved cloud snapshots."
+      : "Connecting to Firebase..."
+  );
+  try {
+    const firebase = await loadFirebase();
+    firebase.onValue(firebase.ref(firebase.database, "trips"), (snapshot) => {
+      allTrips = cloudTripsFromSnapshot(snapshot);
+      cacheCloudTrips(allTrips);
+      setStaticStatus(`${allTrips.length} shared trip${allTrips.length === 1 ? "" : "s"} loaded from Firebase.`);
+      render();
+    }, (error) => {
+      setStaticStatus("Cloud sync is unavailable. Showing the last saved snapshots.", true);
+      console.warn("Firebase trip subscription failed", error);
+    });
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const values = new FormData(form);
+      if (new Date(String(values.get("end_date"))) < new Date(String(values.get("start_date")))) {
+        setStaticStatus("End date must be on or after the start date.", true);
+        return;
+      }
+      const participants = String(values.get("participants") || "").split(/[,;\n]/)
+        .map((email) => email.trim()).filter(Boolean);
+      if (!participants.length || participants.some((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+        setStaticStatus("Enter one or more valid participant email addresses.", true);
+        return;
+      }
+      const countries = String(values.get("countries") || "").split(",")
+        .map((country) => country.trim()).filter(Boolean);
+      const cities = String(values.get("cities") || "").split(",")
+        .map((city) => city.trim()).filter(Boolean)
+        .map((name) => ({ name, label: name, country: countries[0] || "" }));
+      const tripRef = firebase.push(firebase.ref(firebase.database, "trips"));
+      const startDate = String(values.get("start_date"));
+      const endDate = String(values.get("end_date"));
+      const dayCount = Math.max(
+        1,
+        Math.round((new Date(endDate) - new Date(startDate)) / 86400000) + 1,
+      );
+      const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "Etc/UTC";
+      try {
+        await firebase.set(tripRef, {
+          id: tripRef.key,
+          cloud_id: tripRef.key,
+          title: String(values.get("title") || "").trim(),
+          destination: cities.map((city) => city.name).join(" · "),
+          countries,
+          cities,
+          start_date: startDate,
+          end_date: endDate,
+          timezone,
+          timezones: [timezone],
+          participants,
+          days: Array.from({ length: Math.min(dayCount, 366) }, (_, index) => {
+            const date = new Date(`${startDate}T00:00:00`);
+            date.setDate(date.getDate() + index);
+            return {
+              date: date.toISOString().slice(0, 10),
+              cities: cities.length ? [cities[0]] : [],
+              city: cities[0]?.name || "",
+              country: countries[0] || "",
+              name: "",
+              activities: [],
+            };
+          }),
+          source: "github-pages",
+          updatedAt: new Date().toISOString(),
+        });
+        form.reset();
+        setStaticStatus("Trip saved to Firebase and shared across your devices.");
+      } catch (error) {
+        setStaticStatus("The trip could not be saved to Firebase. Check the database rules and connection.", true);
+        console.error("Cloud trip creation failed", error);
+      }
+    });
+
+    lookup.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const email = normalizeEmail(new FormData(lookup).get("email"));
+      const matches = allTrips.filter(
+        (trip) => participantEmails(trip).includes(email)
+      );
+      list.replaceChildren();
+      matches.forEach((trip) => appendCloudTripCard(list, trip, true));
+      setStaticStatus(matches.length
+        ? `${matches.length} trip${matches.length === 1 ? "" : "s"} found for this email.`
+        : "No trips found for this email address.");
+    });
+
+    details.addEventListener("click", async (event) => {
+      const trip = allTrips.find(
+        (item) => String(item.cloud_id || item.id) === String(selectedId)
+      );
+      if (!trip) return;
+      const tripRef = firebase.ref(firebase.database, `trips/${trip.cloud_id || trip.id}`);
+      if (event.target.closest("[data-static-rename]")) {
+        const title = window.prompt("Trip name", trip.title);
+        if (!title || !title.trim()) return;
+        try {
+          await firebase.update(tripRef, {
+            title: title.trim(),
+            updatedAt: new Date().toISOString(),
+          });
+        } catch (error) {
+          setStaticStatus("The trip name could not be updated in Firebase.", true);
+          console.error("Cloud trip update failed", error);
+        }
+      }
+      if (event.target.closest("[data-static-delete]")) {
+        if (!window.confirm(`Delete "${trip.title}" from the cloud?`)) return;
+        try {
+          await firebase.remove(tripRef);
+          selectedId = null;
+          history.replaceState(null, "", window.location.pathname);
+          renderStaticTripDetails(null);
+        } catch (error) {
+          setStaticStatus("The cloud trip could not be deleted.", true);
+          console.error("Cloud trip deletion failed", error);
+        }
+      }
+    });
+  } catch (error) {
+    setStaticStatus("Firebase could not load. The last saved snapshots remain available.", true);
+    console.warn("Static Firebase app could not initialize", error);
+  }
+}
+
+initializeStaticCloudApp();
 
 document.addEventListener("submit", (event) => {
   if (offlineSnapshot || !navigator.onLine) {
@@ -52,7 +510,10 @@ if (dashboardToast) {
 }
 
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("/service-worker.js").then(() => navigator.serviceWorker.ready)
+  const workerUrl = document.querySelector("[data-static-app]")
+    ? "./service-worker.js"
+    : "/service-worker.js";
+  navigator.serviceWorker.register(workerUrl).then(() => navigator.serviceWorker.ready)
     .then((registration) => {
       if (registration.active) registration.active.postMessage({ type: "PRIME_OFFLINE_PAGES" });
     })
