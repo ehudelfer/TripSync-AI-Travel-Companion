@@ -524,6 +524,7 @@ def test_timezone_is_derived_without_manual_field(client):
         "primary": "Asia/Tokyo",
         "timezones": ["Asia/Tokyo"],
         "countries": ["JAPAN"],
+        "currency": "JPY",
         "fallback": "Etc/UTC is used only when IANA has no country-specific entry.",
     }
     multiple = browser.get(
@@ -629,10 +630,10 @@ def test_multi_country_creation_and_editing(client):
     assert browser.post(day_url, data={"city": "Seoul", "country": "SOUTH KOREA"}).status_code == 200
     assert "Seoul" in browser.get(trip_url).text
     assert browser.post(day_url, data={"city": "Seoul", "country": "FRANCE"}).status_code == 422
-    assert browser.post(f"{trip_url}/countries", data={"countries": ["JAPAN"]}).status_code == 422
+    assert browser.post(f"{trip_url}/countries", data={"countries": ["JAPAN"]}).status_code == 200
     assert browser.post(f"{trip_url}/countries", data={"countries": ["JAPAN", "SOUTH KOREA", "ITALY"]}).status_code == 200
     with sessions() as db:
-        assert db.get(DayPlan, day_id).country == "SOUTH KOREA"
+        assert db.get(DayPlan, day_id).country == ""
     for invalid in ([], ["NOT A COUNTRY"]):
         values["countries"] = invalid
         assert browser.post("/trips", data=values).status_code == 422
@@ -673,3 +674,164 @@ def test_existing_sqlite_schema_upgrades_without_losing_trips(tmp_path):
         assert trip.agent_status == "Not yet run"
         assert trip.days[0].brief_source_url == ""
     engine.dispose()
+
+
+def test_country_currency_defaults_and_manual_override_are_preserved(client):
+    browser, sessions = client
+    for country, destination, expected in (
+        ("JAPAN", "Tokyo", "JPY"),
+        ("ITALY", "Rome", "EUR"),
+    ):
+        response = browser.post("/trips", data={
+            "title": f"{country} default", "destination": destination,
+            "countries": [country], "start_date": "2027-06-01",
+            "end_date": "2027-06-01",
+        }, follow_redirects=False)
+        assert response.status_code == 303
+        trip_id = int(response.headers["location"].rsplit("/", 1)[-1])
+        with sessions() as db:
+            trip = db.get(Trip, trip_id)
+            assert trip.currency == expected
+            assert trip.currency_customized is False
+
+    custom = browser.post("/trips", data={
+        "title": "Custom currency", "destination": "Tokyo",
+        "countries": ["JAPAN"], "currency": "USD", "currency_manual": "true",
+        "start_date": "2027-06-01", "end_date": "2027-06-01",
+    }, follow_redirects=False)
+    custom_url = custom.headers["location"]
+    rome = {
+        "name": "Rome", "region": "Lazio", "country": "ITALY",
+        "country_code": "IT", "label": "Rome, Lazio, ITALY",
+    }
+    assert browser.post(custom_url + "/destinations", data={
+        "countries": ["ITALY"], "cities": [json.dumps(rome)],
+        "currency": "USD", "currency_manual": "true",
+    }).status_code == 200
+    with sessions() as db:
+        trip = db.get(Trip, int(custom_url.rsplit("/", 1)[-1]))
+        assert trip.currency == "USD"
+        assert trip.currency_customized is True
+        assert trip.timezone == "Europe/Rome"
+
+
+def test_dashboard_destination_edit_cleans_orphaned_cities(client):
+    browser, sessions = client
+    cities = [
+        {"name": "Rome", "region": "Lazio", "country": "ITALY",
+         "country_code": "IT", "label": "Rome, Lazio, ITALY"},
+        {"name": "Zurich", "region": "Zurich", "country": "SWITZERLAND",
+         "country_code": "CH", "label": "Zurich, Zurich, SWITZERLAND"},
+    ]
+    trip_url = browser.post("/trips", data={
+        "title": "Dashboard destinations",
+        "countries": ["ITALY", "SWITZERLAND"],
+        "cities": [json.dumps(city) for city in cities],
+        "start_date": "2027-06-01", "end_date": "2027-06-01",
+    }, follow_redirects=False).headers["location"]
+    with sessions() as db:
+        day_id = db.scalar(select(DayPlan)).id
+    browser.post(f"{trip_url}/days/{day_id}/edit", data={
+        "cities": [json.dumps(cities[1])], "country": "SWITZERLAND",
+    })
+    response = browser.post(f"{trip_url}/destinations", data={
+        "countries": ["ITALY"], "cities": [json.dumps(cities[0])],
+    })
+    assert response.status_code == 200
+    with sessions() as db:
+        trip = db.scalar(select(Trip))
+        day = db.get(DayPlan, day_id)
+        assert json.loads(trip.cities_json) == [cities[0]]
+        assert json.loads(day.cities_json) == []
+        assert day.country == "" and day.city == ""
+        assert trip.timezone == "Europe/Rome"
+        assert trip.currency == "EUR"
+
+
+def test_place_search_returns_branch_and_coordinates(client, monkeypatch):
+    browser, sessions = client
+    requested = {}
+
+    async def fake_get(_self, url, *, params):
+        requested.update(url=url, params=params)
+        return httpx.Response(200, request=httpx.Request("GET", url), json=[{
+            "name": "McDonald's Shibuya",
+            "display_name": "McDonald's Shibuya, 1 Dogenzaka, Shibuya, Tokyo, Japan",
+            "lat": "35.6595", "lon": "139.7004",
+            "namedetails": {"name": "McDonald's Shibuya"},
+        }])
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+    payload = browser.get("/api/places", params={
+        "q": "McDonald's", "city": "Tokyo", "country": "JP",
+    })
+    assert payload.status_code == 200
+    assert requested["params"]["countrycodes"] == "jp"
+    assert payload.json() == [{
+        "place_name": "McDonald's Shibuya",
+        "location": "McDonald's Shibuya",
+        "address": "McDonald's Shibuya, 1 Dogenzaka, Shibuya, Tokyo, Japan",
+        "lat": 35.6595,
+        "lon": 139.7004,
+    }]
+
+    trip_url = browser.post("/trips", data={
+        "title": "Place trip", "destination": "Tokyo", "countries": ["JAPAN"],
+        "start_date": "2027-06-01", "end_date": "2027-06-01",
+    }, follow_redirects=False).headers["location"]
+    with sessions() as db:
+        day_id = db.scalar(select(DayPlan)).id
+    response = browser.post(f"{trip_url}/days/{day_id}/items", data={
+        "title": "Dinner", "location": "McDonald's Shibuya",
+        "address": "McDonald's Shibuya, 1 Dogenzaka, Shibuya, Tokyo, Japan",
+        "latitude": "35.6595", "longitude": "139.7004",
+    })
+    assert response.status_code == 200
+    with sessions() as db:
+        activity = db.scalar(select(Activity))
+        assert activity.projected_currency == "JPY"
+        assert activity.latitude == 35.6595
+
+
+def test_reverse_geocoding_endpoint_and_unavailable_fallback(client, monkeypatch):
+    browser, _ = client
+    requested = {}
+
+    async def fake_get(_self, url, *, params):
+        requested.update(url=url, params=params)
+        return httpx.Response(200, request=httpx.Request("GET", url), json={
+            "name": "Dizengoff Center",
+            "display_name": "Dizengoff Center, 50 Dizengoff Street, Tel Aviv, Israel",
+            "address": {"amenity": "Dizengoff Center"},
+            "namedetails": {"name": "Dizengoff Center"},
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+    response = browser.get(
+        "/api/geo/reverse", params={"lat": 32.0753, "lon": 34.7748}
+    )
+    assert response.status_code == 200
+    assert requested["params"] == {
+        "lat": 32.0753, "lon": 34.7748, "format": "jsonv2",
+        "addressdetails": 1, "namedetails": 1, "accept-language": "en",
+    }
+    assert response.json() == {
+        "place_name": "Dizengoff Center",
+        "location": "Dizengoff Center",
+        "address": "Dizengoff Center, 50 Dizengoff Street, Tel Aviv, Israel",
+        "lat": 32.0753,
+        "lon": 34.7748,
+    }
+    assert browser.get(
+        "/api/geo/reverse", params={"lat": 91, "lon": 34.7}
+    ).status_code == 422
+
+    async def failed_get(_self, url, *, params):
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", failed_get)
+    failure = browser.get(
+        "/api/geo/reverse", params={"lat": 32.0753, "lon": 34.7748}
+    )
+    assert failure.status_code == 503
+    assert failure.json()["detail"] == "Address lookup is unavailable"

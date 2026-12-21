@@ -21,13 +21,59 @@ const COUNTRY_FALLBACKS = [
   ["AU", "AUSTRALIA", ["Australia/Sydney"]], ["NL", "NETHERLANDS", ["Europe/Amsterdam"]],
   ["PT", "PORTUGAL", ["Europe/Lisbon"]], ["GR", "GREECE", ["Europe/Athens"]],
 ];
-let allTrips = readCache();
+const ISO_CURRENCIES = "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BOV BRL BSD BTN BWP BYN BZD CAD CDF CHE CHF CHW CLF CLP CNY COP COU CRC CUC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HRK HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD USN UYI UYU UYW UZS VED VES VND VUV WST XAF XAG XAU XBA XBB XBC XBD XCD XCG XDR XOF XPD XPF XPT XSU XTS XUA XXX YER ZAR ZMW ZWL".split(" ");
+const COUNTRY_CURRENCY_GROUPS = {
+  USD: "US AS BQ EC FM GU MH MP PA PR PW SV TC TL UM VG VI IO",
+  EUR: "AD AT AX BE BL CY DE EE ES FI FR GF GP GR HR IE IT LT LU LV MC ME MF MQ MT NL PM PT RE SI SK SM TF VA YT",
+  GBP: "GB GG GS IM JE",
+  CHF: "CH LI", AUD: "AU CC CX HM KI NF NR TV", NZD: "NZ CK NU PN TK",
+  CAD: "CA", JPY: "JP", CNY: "CN", HKD: "HK", TWD: "TW", KRW: "KR",
+  INR: "IN", ILS: "IL", AED: "AE", SAR: "SA", QAR: "QA", KWD: "KW",
+  BHD: "BH", OMR: "OM", JOD: "JO PS", EGP: "EG", MAD: "MA EH",
+  ZAR: "ZA LS NA", TRY: "TR", RUB: "RU", UAH: "UA", PLN: "PL",
+  CZK: "CZ", HUF: "HU", RON: "RO", BGN: "BG", DKK: "DK FO GL",
+  NOK: "NO SJ BV", SEK: "SE", ISK: "IS", RSD: "RS", BAM: "BA",
+  MKD: "MK", ALL: "AL", MDL: "MD", GEL: "GE", AMD: "AM", AZN: "AZ",
+  KZT: "KZ", KGS: "KG", TJS: "TJ", TMT: "TM", UZS: "UZ",
+  THB: "TH", VND: "VN", LAK: "LA", KHR: "KH", MMK: "MM", MYR: "MY",
+  SGD: "SG", IDR: "ID", PHP: "PH", BND: "BN", MNT: "MN", PKR: "PK",
+  BDT: "BD", LKR: "LK", NPR: "NP", BTN: "BT", MVR: "MV", AFN: "AF",
+  KPW: "KP", BYN: "BY", MOP: "MO",
+  IRR: "IR", IQD: "IQ", SYP: "SY", LBP: "LB", YER: "YE",
+  MXN: "MX", BRL: "BR", ARS: "AR", CLP: "CL", COP: "CO", PEN: "PE",
+  BOB: "BO", UYU: "UY", PYG: "PY", VES: "VE", GYD: "GY", SRD: "SR",
+  BSD: "BS", BBD: "BB", BZD: "BZ", CRC: "CR", CUP: "CU", DOP: "DO",
+  GTQ: "GT", HNL: "HN", HTG: "HT", JMD: "JM", NIO: "NI", PAB: "PA",
+  TTD: "TT", KYD: "KY", XCD: "AI AG DM GD KN LC MS VC",
+  XCG: "CW SX", AWG: "AW", BMD: "BM", FKP: "FK", GIP: "GI", SHP: "SH",
+  DZD: "DZ", TND: "TN", LYD: "LY", MRU: "MR", NGN: "NG", GHS: "GH",
+  XOF: "BJ BF CI GW ML NE SN TG", XAF: "CF CG CM GA GQ TD",
+  KES: "KE", UGX: "UG", TZS: "TZ", RWF: "RW", BIF: "BI",
+  CDF: "CD", ETB: "ET", ERN: "ER", DJF: "DJ", SOS: "SO", SSP: "SS",
+  SDG: "SD", SLE: "SL", LRD: "LR", GMD: "GM", GNF: "GN", CVE: "CV",
+  STN: "ST", AOA: "AO", ZMW: "ZM", ZWL: "ZW", MWK: "MW", MZN: "MZ",
+  BWP: "BW", SZL: "SZ", MGA: "MG", MUR: "MU", SCR: "SC", KMF: "KM",
+  FJD: "FJ", PGK: "PG", SBD: "SB", VUV: "VU", WST: "WS", TOP: "TO",
+  XPF: "NC PF WF",
+};
+const COUNTRY_CURRENCIES = Object.fromEntries(Object.entries(COUNTRY_CURRENCY_GROUPS)
+  .flatMap(([currency, codes]) => codes.split(" ").filter(Boolean).map((code) => [code, currency])));
 const ISO_COUNTRY_CODES = "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW".split(" ");
 const countryNames = new Intl.DisplayNames(["en"], { type: "region" });
+const currencyNames = new Intl.DisplayNames(["en"], { type: "currency" });
+const CURRENCY_SYMBOLS = {
+  JPY: "¥", ILS: "₪", USD: "$", EUR: "€", GBP: "£", CHF: "Fr",
+  CNY: "¥", KRW: "₩", INR: "₹", RUB: "₽", TRY: "₺", PLN: "zł",
+  THB: "฿", UAH: "₴", BRL: "R$", CZK: "Kč", HUF: "Ft",
+};
 let countries = ISO_COUNTRY_CODES.map((code) => {
   const fallback = COUNTRY_FALLBACKS.find((item) => item[0] === code);
-  return { code, name: (fallback?.[1] || countryNames.of(code) || code).toLocaleUpperCase(), timezones: fallback?.[2] || [] };
+  return {
+    code, name: (fallback?.[1] || countryNames.of(code) || code).toLocaleUpperCase(),
+    timezones: fallback?.[2] || [], currency: COUNTRY_CURRENCIES[code] || "",
+  };
 });
+let allTrips = readCache();
 let selectedTripId = new URL(location.href).searchParams.get("trip");
 let lookupMode = false;
 let firebaseReady = false;
@@ -46,6 +92,23 @@ function id() {
 
 function normalized(value) {
   return String(value || "").trim().toLocaleLowerCase();
+}
+
+function normalizeCurrency(value, fallback = "EUR") {
+  const code = String(value || "").trim().toUpperCase();
+  return /^[A-Z]{3}$/.test(code) ? code : fallback;
+}
+
+function countryByName(name) {
+  const query = normalized(name);
+  return countries.find((country) => normalized(country.name) === query);
+}
+
+function defaultTripCurrency(raw) {
+  const requested = String(raw.currency || raw.trip_currency || "").trim();
+  if (requested) return normalizeCurrency(requested);
+  const country = (raw.countries || []).map(countryByName).find(Boolean);
+  return normalizeCurrency(country?.currency || raw.activity_currency, "EUR");
 }
 
 function tripId(trip) {
@@ -108,6 +171,8 @@ function normalizeTrip(raw) {
   trip.cloud_id = trip.cloud_id || String(trip.id);
   trip.title = String(trip.title || "Untitled trip");
   trip.countries = Array.isArray(trip.countries) ? trip.countries : [];
+  trip.currency = defaultTripCurrency(trip);
+  trip.currency_customized = Boolean(trip.currency_customized);
   trip.cities = Array.isArray(trip.cities) ? trip.cities.map((city) => (
     typeof city === "string" ? { name: city, label: city, country: "", country_code: "" } : city
   )) : [];
@@ -125,7 +190,9 @@ function normalizeTrip(raw) {
       activity.item_type = activity.item_type || "activity";
       activity.category = activity.category || "Leisure";
       activity.projected_amount = String(activity.projected_amount || "0");
-      activity.projected_currency = activity.projected_currency || "EUR";
+      activity.projected_currency = normalizeCurrency(activity.projected_currency, trip.currency);
+      activity.lat = activity.lat ?? activity.latitude ?? null;
+      activity.lon = activity.lon ?? activity.longitude ?? null;
       activity.sort_order = Number(activity.sort_order || 0);
     });
     day.activities.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
@@ -134,7 +201,7 @@ function normalizeTrip(raw) {
   trip.expenses.forEach((expense) => {
     expense.id = expense.id || id();
     expense.amount = String(expense.amount || "0");
-    expense.currency = expense.currency || "EUR";
+    expense.currency = normalizeCurrency(expense.currency, trip.currency);
     expense.category = expense.category || "Other";
   });
   trip.updatedAt = trip.updatedAt || new Date().toISOString();
@@ -199,6 +266,26 @@ function expenseCategoryOptions(selected = "Food") {
   return EXPENSE_CATEGORIES.map((category) => `<option${category === selected ? " selected" : ""}>${category}</option>`).join("");
 }
 
+function currencyOptions(selected = "EUR") {
+  const current = normalizeCurrency(selected);
+  const codes = [...new Set([current, ...ISO_CURRENCIES])].sort();
+  return codes.map((code) => {
+    const name = (() => {
+      try { return currencyNames.of(code); } catch { return code; }
+    })();
+    const symbol = CURRENCY_SYMBOLS[code] || (() => {
+      try {
+        return new Intl.NumberFormat("en", {
+          style: "currency", currency: code, currencyDisplay: "narrowSymbol",
+        }).formatToParts(0).find((part) => part.type === "currency")?.value || "";
+      } catch {
+        return "";
+      }
+    })();
+    return `<option value="${code}"${code === current ? " selected" : ""}>${code} — ${escapeHtml(name)}${symbol ? ` (${escapeHtml(symbol)})` : ""}</option>`;
+  }).join("");
+}
+
 function cityOptionValues(trip, selected = []) {
   const selectedNames = new Set(selected.map((city) => normalized(typeof city === "string" ? city : city.name)));
   return trip.cities.map((city) => (
@@ -242,6 +329,7 @@ function renderHome() {
             <label>Start date <input type="date" name="start_date" required></label>
             <label>End date <input type="date" name="end_date" required></label>
           </div>
+          <label>Trip currency<select name="currency" data-trip-currency>${currencyOptions("EUR")}</select><span class="helper">Suggested from the first country; you can override it.</span></label>
           <div class="timezone-summary"><strong>Trip time zone</strong><p data-timezone-summary>Choose a city to derive IANA time zones automatically.</p></div>
           <label>Participant emails <textarea name="participants" rows="2" placeholder="alex@example.com, sam@example.com" required></textarea></label>
           <button type="submit">Create trip <span aria-hidden="true">→</span></button>
@@ -279,7 +367,7 @@ function renderDashboard(trip) {
   root.innerHTML = `
     <a class="back-link" href="./">← All trips</a>
     <section class="trip-heading">
-      <div><p class="eyebrow">YOUR ITINERARY · ${escapeHtml(trip.timezone)}</p><h1>${escapeHtml(trip.title)}</h1>
+      <div><p class="eyebrow">YOUR ITINERARY · ${escapeHtml(trip.timezone)} · ${escapeHtml(trip.currency)}</p><h1>${escapeHtml(trip.title)}</h1>
         <p>${escapeHtml(trip.destination)} <span class="separator">/</span> ${formatDate(trip.start_date)} – ${formatDate(trip.end_date)}</p>
         <p>${trip.countries.map(escapeHtml).join(" · ")}</p><p class="helper">Applicable IANA zones: ${trip.timezones.map(escapeHtml).join(" · ")}</p></div>
       <div class="traveler-count">${trip.participants.length} traveler${trip.participants.length === 1 ? "" : "s"}</div>
@@ -299,6 +387,8 @@ function renderDashboard(trip) {
     ${renderBreakdown(trip, expenses)}
   `;
   updateSyncStatus();
+  wireDestinationEditor(trip);
+  wirePlaceAutocompletes();
 }
 
 function renderDay(trip, day, index) {
@@ -367,10 +457,15 @@ function activityForm(trip, day, activity = null) {
       <label>Item type<select name="item_type" data-item-type>${itemTypeOptions(value.item_type)}</select></label>
       <label>Time <span class="optional-label">Optional</span><input name="time" type="time" value="${escapeHtml(value.time || "")}"></label>
       <label>City / route tag<select name="city_tag"><option value="">Between cities / no tag</option>${(day.cities || []).map((city) => `<option value="${escapeHtml(city.name)}"${city.name === value.city_tag ? " selected" : ""}>${escapeHtml(city.label || city.name)}</option>`).join("")}</select></label>
-      <label>Place<input name="location" maxlength="200" value="${escapeHtml(value.location || "")}"></label>
+      <div class="place-autocomplete"><label>Place<span class="place-input-wrap"><input name="location" maxlength="200" value="${escapeHtml(value.location || "")}" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false"><button type="button" class="gps-button" data-use-current-location aria-label="Use my current location" title="Use my current location">📍</button></span></label>
+        <ul class="place-results destination-results" data-place-results role="listbox" hidden></ul>
+        <p class="place-status helper">Type a venue or branch; free text is always supported.</p>
+        <input type="hidden" name="lat" value="${escapeHtml(value.lat ?? value.latitude ?? "")}">
+        <input type="hidden" name="lon" value="${escapeHtml(value.lon ?? value.longitude ?? "")}">
+      </div>
       <label>Expense category<select name="category">${EXPENSE_CATEGORIES.concat(["Activity", "Admin", "Restaurant", "Rental", "Shopping"]).map((category) => `<option${category === value.category ? " selected" : ""}>${category}</option>`).join("")}</select></label>
       <label>Projected cost<input name="projected_amount" type="number" min="0" step="0.01" value="${escapeHtml(value.projected_amount || "")}"></label>
-      <label>Currency<input name="projected_currency" maxlength="3" value="${escapeHtml(value.projected_currency || "EUR")}"></label>
+      <label>Currency<select name="projected_currency">${currencyOptions(value.projected_currency || trip.currency)}</select></label>
       <label class="wide">Notes<textarea name="notes" rows="2">${escapeHtml(value.notes || "")}</textarea></label>
     </div>
     <details class="more-details optional-details"${["accommodation", "rental"].includes(value.item_type) ? " open" : ""}><summary>More details (optional)</summary><div class="form-grid">
@@ -395,21 +490,31 @@ function expenseForm(trip, day, expense = null) {
     <div class="form-grid"><label>Title<input name="title" required value="${escapeHtml(value.title || "")}"></label>
       <label>Date<input name="day_date" type="date" min="${trip.start_date}" max="${trip.end_date}" value="${escapeHtml(value.day_date || day.date)}" required></label>
       <label>Amount<input name="amount" type="number" min="0.01" step="0.01" required value="${escapeHtml(value.amount || "")}"></label>
-      <label>Currency<input name="currency" maxlength="3" required value="${escapeHtml(value.currency || "EUR")}"></label>
+      <label>Currency<select name="currency" required>${currencyOptions(value.currency || trip.currency)}</select></label>
       <label>Category<select name="category">${expenseCategoryOptions(value.category)}</select></label>
       <label>Paid by<input name="paid_by" value="${escapeHtml(value.paid_by || "")}"></label></div><button type="submit">${expense ? "Save expense" : "Add expense"}</button></form>`;
 }
 
 function tripDestinationFields(trip) {
-  return `<label>Countries <input name="countries" value="${escapeHtml(trip.countries.join(", "))}" required></label>
-    <label>Cities <input name="cities" value="${escapeHtml(trip.cities.map((city) => city.name).join(", "))}" required></label>
+  return `<div class="chip-picker" data-country-editor>
+      <label>Add a country<input data-country-search autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" placeholder="Type any part of a country name"></label>
+      <ul class="destination-results" data-country-results role="listbox" hidden></ul><div class="selection-tags" data-country-tags></div>
+      <p class="helper" data-country-status>Select at least one country.</p>
+    </div>
+    <div class="chip-picker" data-city-editor>
+      <label>Add a city<input data-city-search autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" placeholder="Select countries, then search for a city"></label>
+      <ul class="destination-results" data-city-results role="listbox" hidden></ul><div class="selection-tags" data-city-tags></div>
+      <p class="helper" data-city-status>Select one or more cities.</p>
+    </div>
     <div class="form-grid"><label>Start date<input name="start_date" type="date" value="${trip.start_date}" required></label><label>End date<input name="end_date" type="date" value="${trip.end_date}" required></label></div>
-    <p class="helper">Time zones are derived again from the selected cities when saved.</p>`;
+    <label>Trip currency<select name="currency" data-trip-currency>${currencyOptions(trip.currency)}</select><span class="helper">New costs use this currency; existing costs keep their own currencies.</span></label>
+    <div class="timezone-summary"><strong>Trip time zone</strong><p data-timezone-summary>${escapeHtml(trip.timezones.join(", "))}</p></div>
+    <p class="helper">Removing a country removes cities that no longer belong to the trip. Time zones are recalculated on save.</p>`;
 }
 
 function totals(items, key) {
   return items.reduce((result, item) => {
-    const currency = String(item[key] || "EUR");
+    const currency = normalizeCurrency(item[key]);
     result[currency] = (result[currency] || 0) + Number(item.amount || 0);
     return result;
   }, {});
@@ -447,10 +552,12 @@ function renderRoutes(day, activities) {
   let previous = "";
   return activities.map((activity) => {
     const place = activity.address || activity.location || activity.title;
-    const google = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`;
-    const waze = `https://waze.com/ul?q=${encodeURIComponent(place)}`;
-    const directions = previous ? `<p><strong>From previous stop:</strong> ${escapeHtml(previous)}</p><a href="https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(previous)}&destination=${encodeURIComponent(place)}" target="_blank" rel="noopener">Google directions ↗</a><a href="https://waze.com/ul?navigate=yes&from=${encodeURIComponent(previous)}&to=${encodeURIComponent(place)}" target="_blank" rel="noopener">Waze directions ↗</a>` : "";
-    previous = place;
+    const navigationPlace = activity.lat != null && activity.lon != null
+      ? `${activity.lat},${activity.lon}` : place;
+    const google = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(navigationPlace)}`;
+    const waze = `https://waze.com/ul?q=${encodeURIComponent(navigationPlace)}`;
+    const directions = previous ? `<p><strong>From previous stop:</strong> ${escapeHtml(previous.label)}</p><a href="https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(previous.place)}&destination=${encodeURIComponent(navigationPlace)}" target="_blank" rel="noopener">Google directions ↗</a><a href="https://waze.com/ul?navigate=yes&from=${encodeURIComponent(previous.place)}&to=${encodeURIComponent(navigationPlace)}" target="_blank" rel="noopener">Waze directions ↗</a>` : "";
+    previous = { place: navigationPlace, label: place };
     return `<div class="detail-item"><strong>${escapeHtml(activity.title)}</strong><p>${escapeHtml(place)}</p><a href="${google}" target="_blank" rel="noopener">Google Maps ↗</a> <a href="${waze}" target="_blank" rel="noopener">Waze ↗</a>${directions}</div>`;
   }).join("") || '<p class="muted">Add itinerary items to build navigation links.</p>';
 }
@@ -471,114 +578,191 @@ function makeDays(start, end) {
   return days;
 }
 
-function wireTripCreator() {
-  const form = root.querySelector("[data-create-trip]");
-  const selectedCountries = [];
-  const selectedCities = [];
+const destinationStates = new WeakMap();
+
+function cityIdentity(city) {
+  return [city.country_code || city.country, city.region, city.name].map(normalized).join("|");
+}
+
+function destinationTimezones(state) {
+  return [...new Set(state.selectedCities.map((city) => city.timezone).filter(Boolean)
+    .concat(state.selectedCountries.flatMap((country) => country.timezones || [])))];
+}
+
+function wireDestinationPicker(form, initial = {}) {
+  const state = {
+    selectedCountries: (initial.countries || []).map((name) => countryByName(name)).filter(Boolean),
+    selectedCities: structuredClone(initial.cities || []),
+    currencyManual: Boolean(initial.preserveCurrency),
+  };
+  destinationStates.set(form, state);
   const countryInput = form.querySelector("[data-country-search]");
   const cityInput = form.querySelector("[data-city-search]");
-  let searchTimer;
+  const countryResults = form.querySelector("[data-country-results]");
+  const cityResults = form.querySelector("[data-city-results]");
+  const currencyInput = form.querySelector("[data-trip-currency]");
+  let cityTimer;
+  let cityController;
+  let sequence = 0;
 
-  function renderSelections() {
-    form.querySelector("[data-country-tags]").innerHTML = selectedCountries.map((country, index) => `<span class="selection-tag">${escapeHtml(country.name)} <button type="button" data-remove-country="${index}" aria-label="Remove ${escapeHtml(country.name)}">×</button></span>`).join("");
-    form.querySelector("[data-city-tags]").innerHTML = selectedCities.map((city, index) => `<span class="selection-tag">${escapeHtml(city.label || city.name)} <button type="button" data-remove-city="${index}" aria-label="Remove ${escapeHtml(city.name)}">×</button></span>`).join("");
-    form.querySelector("[data-country-status]").textContent = selectedCountries.length ? `${selectedCountries.length} countries selected.` : "Select at least one country.";
-    form.querySelector("[data-city-status]").textContent = selectedCities.length ? `${selectedCities.length} cities selected.` : "Select countries, then search for one or more cities.";
-    const zones = [...new Set(selectedCities.map((city) => city.timezone).filter(Boolean).concat(selectedCountries.flatMap((country) => country.timezones || [])))];
-    form.querySelector("[data-timezone-summary]").textContent = zones.length ? `${zones[0]} (primary). Applicable zones: ${zones.join(", ")}.` : "Choose a country or city to derive IANA time zones automatically.";
+  function render() {
+    form.querySelector("[data-country-tags]").innerHTML = state.selectedCountries.map((country, index) =>
+      `<span class="selection-tag">${escapeHtml(country.name)} <button type="button" data-remove-country="${index}" aria-label="Remove ${escapeHtml(country.name)}">×</button></span>`).join("");
+    form.querySelector("[data-city-tags]").innerHTML = state.selectedCities.map((city, index) =>
+      `<span class="selection-tag">${escapeHtml(city.label || city.name)} <button type="button" data-remove-city="${index}" aria-label="Remove ${escapeHtml(city.name)}">×</button></span>`).join("");
+    form.querySelector("[data-country-status]").textContent = state.selectedCountries.length
+      ? `${state.selectedCountries.length} countr${state.selectedCountries.length === 1 ? "y" : "ies"} selected.`
+      : "Select at least one country.";
+    form.querySelector("[data-city-status]").textContent = state.selectedCities.length
+      ? `${state.selectedCities.length} ${state.selectedCities.length === 1 ? "city" : "cities"} selected.`
+      : "Select countries, then search for one or more cities.";
+    const zones = destinationTimezones(state);
+    form.querySelector("[data-timezone-summary]").textContent = zones.length
+      ? `${zones[0]} (primary). Applicable zones: ${zones.join(", ")}.`
+      : "Choose a city to derive IANA time zones automatically.";
+    if (currencyInput && !state.currencyManual && state.selectedCountries.length) {
+      if (state.selectedCountries[0].currency) currencyInput.value = state.selectedCountries[0].currency;
+    }
+    countryInput.setCustomValidity(state.selectedCountries.length ? "" : "Select at least one country.");
+    cityInput.setCustomValidity(state.selectedCities.length ? "" : "Select at least one city.");
   }
 
-  function countrySearch() {
+  function searchCountries() {
     const query = normalized(countryInput.value);
-    const matches = countries.filter((country) => normalized(country.name).includes(query) && !selectedCountries.some((item) => item.code === country.code)).slice(0, 20);
-    const results = form.querySelector("[data-country-results]");
-    results.innerHTML = matches.map((country, index) => `<li role="option" data-add-country="${index}">${escapeHtml(country.name)}</li>`).join("");
-    results.hidden = !query || !matches.length;
-    results._matches = matches;
+    const matches = countries.filter((country) => normalized(country.name).includes(query)
+      && !state.selectedCountries.some((selected) => selected.code === country.code)).slice(0, 20);
+    countryResults.innerHTML = matches.map((country, index) =>
+      `<li role="option" data-add-country="${index}">${escapeHtml(country.name)}</li>`).join("");
+    countryResults.hidden = !query || !matches.length;
+    countryResults._matches = matches;
+    countryInput.setAttribute("aria-expanded", String(!countryResults.hidden));
   }
 
-  async function citySearch() {
+  async function searchCities() {
     const query = cityInput.value.trim();
-    const results = form.querySelector("[data-city-results]");
-    if (query.length < 2 || !selectedCountries.length) {
-      results.hidden = true;
+    clearTimeout(cityTimer);
+    cityController?.abort();
+    const requestId = ++sequence;
+    cityResults.hidden = true;
+    if (query.length < 2 || !state.selectedCountries.length) {
+      render();
       return;
     }
-    form.querySelector("[data-city-status]").textContent = "Searching cities…";
-    const matches = [];
-    for (const country of selectedCountries) {
-      const params = new URLSearchParams({ name: query, count: "10", language: "en", format: "json", countryCode: country.code });
-      try {
-        const response = await fetch(`https://geocoding-api.open-meteo.com/v1/search?${params}`);
-        if (!response.ok) continue;
+    cityTimer = setTimeout(async () => {
+      if (!navigator.onLine) {
+        form.querySelector("[data-city-status]").textContent = "Offline — existing cities remain available.";
+        return;
+      }
+      cityController = new AbortController();
+      form.querySelector("[data-city-status]").textContent = "Searching cities…";
+      const searches = state.selectedCountries.map(async (country) => {
+        const params = new URLSearchParams({ name: query, count: "10", language: "en", format: "json", countryCode: country.code });
+        const response = await fetch(`https://geocoding-api.open-meteo.com/v1/search?${params}`, { signal: cityController.signal });
+        if (!response.ok) return [];
         const payload = await response.json();
-        (payload.results || []).forEach((result) => matches.push({
+        return (payload.results || []).filter((result) => result.country_code === country.code).map((result) => ({
           name: result.name, region: result.admin1 || "", country: country.name,
           country_code: result.country_code || country.code,
           label: [result.name, result.admin1, result.country].filter((value, index, list) => value && list.indexOf(value) === index).join(", "),
-          timezone: result.timezone || country.timezones?.[0] || "Etc/UTC",
+          timezone: result.timezone || country.timezones?.[0] || "", latitude: result.latitude, longitude: result.longitude,
         }));
+      });
+      try {
+        const allMatches = (await Promise.all(searches)).flat();
+        if (requestId !== sequence) return;
+        const seen = new Set();
+        const matches = allMatches.filter((city) => {
+          const key = cityIdentity(city);
+          if (seen.has(key) || state.selectedCities.some((selected) => cityIdentity(selected) === key)) return false;
+          seen.add(key);
+          return true;
+        }).slice(0, 20);
+        cityResults.innerHTML = matches.map((city, index) =>
+          `<li role="option" data-add-city="${index}">${escapeHtml(city.label)}</li>`).join("");
+        cityResults._matches = matches;
+        cityResults.hidden = !matches.length;
+        cityInput.setAttribute("aria-expanded", String(Boolean(matches.length)));
+        form.querySelector("[data-city-status]").textContent = matches.length
+          ? `${matches.length} matching cities.`
+          : "No matching cities in the selected countries.";
       } catch (error) {
-        console.warn("City search unavailable", error);
+        if (error.name !== "AbortError" && requestId === sequence) {
+          form.querySelector("[data-city-status]").textContent = "City search unavailable; existing selections are saved.";
+        }
       }
-    }
-    results.innerHTML = matches.filter((city, index) => index === matches.findIndex((item) => normalized(item.name) === normalized(city.name) && normalized(item.region) === normalized(city.region))).slice(0, 20)
-      .map((city, index) => `<li role="option" data-add-city="${index}">${escapeHtml(city.label)}</li>`).join("");
-    results._matches = matches;
-    results.hidden = !matches.length;
-    form.querySelector("[data-city-status]").textContent = matches.length ? `${matches.length} suggestions.` : "No matching cities in the selected countries.";
+    }, 350);
   }
 
-  countryInput.addEventListener("input", countrySearch);
-  cityInput.addEventListener("input", () => {
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(citySearch, 300);
-  });
+  countryInput.addEventListener("input", searchCountries);
+  cityInput.addEventListener("input", searchCities);
+  currencyInput?.addEventListener("change", () => { state.currencyManual = true; });
   form.addEventListener("click", (event) => {
     const addCountry = event.target.closest("[data-add-country]");
     const addCity = event.target.closest("[data-add-city]");
+    const removeCountry = event.target.closest("[data-remove-country]");
+    const removeCity = event.target.closest("[data-remove-city]");
     if (addCountry) {
-      const value = form.querySelector("[data-country-results]")._matches?.[Number(addCountry.dataset.addCountry)];
-      if (value && !selectedCountries.includes(value)) selectedCountries.push(value);
+      const country = countryResults._matches?.[Number(addCountry.dataset.addCountry)];
+      if (country && !state.selectedCountries.some((item) => item.code === country.code)) state.selectedCountries.push(country);
       countryInput.value = "";
-      form.querySelector("[data-country-results]").hidden = true;
-      renderSelections();
+      countryResults.hidden = true;
     } else if (addCity) {
-      const value = form.querySelector("[data-city-results]")._matches?.[Number(addCity.dataset.addCity)];
-      if (value && !selectedCities.some((city) => normalized(city.label) === normalized(value.label))) selectedCities.push(value);
+      const city = cityResults._matches?.[Number(addCity.dataset.addCity)];
+      if (city && !state.selectedCities.some((item) => cityIdentity(item) === cityIdentity(city))) state.selectedCities.push(city);
       cityInput.value = "";
-      form.querySelector("[data-city-results]").hidden = true;
-      renderSelections();
-    } else if (event.target.matches("[data-remove-country]")) {
-      const removed = selectedCountries.splice(Number(event.target.dataset.removeCountry), 1)[0];
-      for (let index = selectedCities.length - 1; index >= 0; index--) {
-        if (selectedCities[index].country_code === removed.code) selectedCities.splice(index, 1);
-      }
-      renderSelections();
-    } else if (event.target.matches("[data-remove-city]")) {
-      selectedCities.splice(Number(event.target.dataset.removeCity), 1);
-      renderSelections();
+      cityResults.hidden = true;
+    } else if (removeCountry) {
+      const [removed] = state.selectedCountries.splice(Number(removeCountry.dataset.removeCountry), 1);
+      state.selectedCities = state.selectedCities.filter((city) =>
+        state.selectedCountries.some((country) => city.country_code
+          ? city.country_code === country.code
+          : normalized(city.country) === normalized(country.name)));
+      if (removed) form.querySelector("[data-city-status]").textContent = `Cities outside the selected countries were removed.`;
+    } else if (removeCity) {
+      state.selectedCities.splice(Number(removeCity.dataset.removeCity), 1);
+    } else {
+      return;
     }
+    render();
   });
+  render();
+  return state;
+}
+
+function wireDestinationEditor(trip) {
+  const form = root.querySelector("[data-edit-trip-destinations]");
+  if (!form) return;
+  wireDestinationPicker(form, {
+    countries: trip.countries,
+    cities: trip.cities,
+    preserveCurrency: trip.currency_customized,
+  });
+}
+
+function wireTripCreator() {
+  const form = root.querySelector("[data-create-trip]");
+  const state = wireDestinationPicker(form);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const values = new FormData(form);
     const participants = parseEmails(values.get("participants"));
     const start = String(values.get("start_date"));
     const end = String(values.get("end_date"));
-    if (!selectedCountries.length || !selectedCities.length) return showToast("Select at least one country and city.");
+    if (!state.selectedCountries.length || !state.selectedCities.length) return showToast("Select at least one country and city.");
     if (!participants.length || participants.some((email) => !validEmail(email))) return showToast("Enter valid participant email addresses.");
     if (end < start || ((new Date(end) - new Date(start)) / 86400000) > 365) return showToast("Trip dates must cover 1 to 366 days.");
     const tripRef = push(ref(database, "trips"));
-    const timezones = [...new Set(selectedCities.map((city) => city.timezone).filter(Boolean))];
+    const timezones = destinationTimezones(state);
     const days = makeDays(start, end).map((day) => ({
-      ...day, city: selectedCities[0].name, cities: [selectedCities[0]], country: selectedCities[0].country,
+      ...day, city: state.selectedCities[0].name, cities: [state.selectedCities[0]], country: state.selectedCities[0].country,
     }));
     const trip = normalizeTrip({
       id: tripRef.key, cloud_id: tripRef.key, title: String(values.get("title")).trim(),
-      destination: selectedCities.map((city) => city.name).join(" · "), countries: selectedCountries.map((country) => country.name),
-      cities: selectedCities, start_date: start, end_date: end, timezone: timezones[0] || selectedCountries[0].timezones[0],
-      timezones: timezones.length ? timezones : selectedCountries[0].timezones, participants, days, expenses: [],
+      destination: state.selectedCities.map((city) => city.name).join(" · "), countries: state.selectedCountries.map((country) => country.name),
+      currency: normalizeCurrency(values.get("currency"), state.selectedCountries[0].currency),
+      currency_customized: state.currencyManual,
+      cities: state.selectedCities, start_date: start, end_date: end, timezone: timezones[0] || "Etc/UTC",
+      timezones: timezones.length ? timezones : ["Etc/UTC"], participants, days, expenses: [],
       source: "github-pages", updatedAt: new Date().toISOString(),
     });
     await saveTrip(trip, true);
@@ -587,7 +771,6 @@ function wireTripCreator() {
     renderDashboard(trip);
     await sendStaticConfirmation(trip);
   });
-  renderSelections();
 }
 
 async function saveTrip(trip, replace = false) {
@@ -598,8 +781,7 @@ async function saveTrip(trip, replace = false) {
     lastStaticSave = lastStaticSave.then(async () => {
       try {
         const tripRef = ref(database, `trips/${tripId(trip)}`);
-        if (replace) await set(tripRef, trip);
-        else await update(tripRef, trip);
+        await set(tripRef, trip);
         const pending = pendingTrips();
         delete pending[tripId(trip)];
         writeJson(PENDING_KEY, pending);
@@ -724,6 +906,7 @@ function confirmationPayload(trip) {
     end_date: trip.end_date,
     timezone: trip.timezone,
     timezones: trip.timezones,
+    currency: trip.currency,
     recipients: trip.participants,
     dashboard_url: tripUrl(tripId(trip)),
   };
@@ -802,23 +985,6 @@ async function sendStaticConfirmation(trip) {
   );
 }
 
-async function deriveCitiesAndZones(values) {
-  const countryNames = String(values.get("countries") || "").split(",").map((value) => value.trim()).filter(Boolean);
-  const cityNames = String(values.get("cities") || "").split(",").map((value) => value.trim()).filter(Boolean);
-  const cities = [];
-  for (const name of cityNames) {
-    let city = { name, label: name, country: countryNames[0] || "", country_code: "", timezone: "" };
-    const response = await fetch(`https://geocoding-api.open-meteo.com/v1/search?${new URLSearchParams({ name, count: "1", language: "en", format: "json" })}`);
-    if (response.ok) {
-      const result = (await response.json()).results?.[0];
-      if (result) city = { name, label: [result.name, result.admin1, result.country].filter(Boolean).join(", "), country: result.country?.toLocaleUpperCase() || city.country, country_code: result.country_code || "", timezone: result.timezone || "" };
-    }
-    cities.push(city);
-  }
-  const timezones = [...new Set(cities.map((city) => city.timezone).filter(Boolean))];
-  return { countryNames: countryNames.map((name) => name.toLocaleUpperCase()), cities, timezones };
-}
-
 root.addEventListener("submit", async (event) => {
   const form = event.target;
   if (form.matches("[data-trip-lookup]")) {
@@ -835,22 +1001,38 @@ root.addEventListener("submit", async (event) => {
     event.preventDefault();
     const values = new FormData(form);
     if (values.get("end_date") < values.get("start_date")) return showToast("End date must be on or after the start date.");
-    let derived;
-    try {
-      derived = await deriveCitiesAndZones(values);
-    } catch (error) {
-      showToast("Destination lookup failed. Existing city metadata will be retained.");
-      derived = { countryNames: String(values.get("countries")).split(",").map((value) => value.trim()), cities: trip.cities, timezones: trip.timezones };
-    }
-    trip.countries = derived.countryNames;
-    trip.cities = derived.cities;
+    if ((new Date(values.get("end_date")) - new Date(values.get("start_date"))) / 86400000 > 365) return showToast("Trip dates must cover 1 to 366 days.");
+    const state = destinationStates.get(form);
+    if (!state?.selectedCountries.length || !state?.selectedCities.length) return showToast("Select at least one country and city.");
+    trip.countries = state.selectedCountries.map((country) => country.name);
+    trip.cities = structuredClone(state.selectedCities);
+    trip.currency = normalizeCurrency(values.get("currency"), state.selectedCountries[0].currency);
+    trip.currency_customized = state.currencyManual;
     trip.destination = trip.cities.map((city) => city.name).join(" · ");
     trip.start_date = String(values.get("start_date"));
     trip.end_date = String(values.get("end_date"));
-    trip.timezones = derived.timezones.length ? derived.timezones : trip.timezones;
-    trip.timezone = trip.timezones[0] || trip.timezone;
+    trip.timezones = destinationTimezones(state);
+    trip.timezone = trip.timezones[0] || "Etc/UTC";
     const oldDays = new Map(trip.days.map((day) => [day.date, day]));
-    trip.days = makeDays(trip.start_date, trip.end_date).map((day) => oldDays.get(day.date) || { ...day, cities: [trip.cities[0]].filter(Boolean), city: trip.cities[0]?.name || "", country: derived.countryNames[0] || "" });
+    trip.days = makeDays(trip.start_date, trip.end_date).map((day) => {
+      const next = oldDays.get(day.date) || {
+        ...day, cities: [trip.cities[0]].filter(Boolean),
+        city: trip.cities[0]?.name || "", country: trip.cities[0]?.country || "",
+      };
+      next.cities = (next.cities || []).map((city) => {
+        const exact = trip.cities.find((candidate) => cityIdentity(candidate) === cityIdentity(city));
+        if (exact) return exact;
+        const named = trip.cities.filter((candidate) => normalized(candidate.name) === normalized(city.name));
+        if (named.length === 1) return named[0];
+        return named.find((candidate) => normalized(candidate.country) === normalized(city.country)) || null;
+      }).filter(Boolean);
+      next.city = next.cities[0]?.name || "";
+      if (!trip.countries.includes(next.country)) next.country = next.cities[0]?.country || "";
+      next.activities?.forEach((activity) => {
+        if (activity.city_tag && !next.cities.some((city) => city.name === activity.city_tag)) activity.city_tag = "";
+      });
+      return next;
+    });
     await saveTrip(trip);
   } else if (form.matches("[data-day-form]")) {
     event.preventDefault();
@@ -877,10 +1059,11 @@ root.addEventListener("submit", async (event) => {
       category: String(values.get("category")), time: String(values.get("time") || ""),
       is_timed: Boolean(values.get("time")), city_tag: String(values.get("city_tag") || ""),
       location: String(values.get("location") || "").trim(), address: String(values.get("address") || "").trim(),
+      lat: String(values.get("lat") || "").trim() || null, lon: String(values.get("lon") || "").trim() || null,
       phone: String(values.get("phone") || "").trim(), website: normalizeWebsite(values.get("website")),
       confirmation_code: String(values.get("confirmation_code") || "").trim(), notes: String(values.get("notes") || "").trim(),
       check_in_date: String(values.get("check_in_date") || ""), check_out_date: String(values.get("check_out_date") || ""),
-      projected_amount: Number(values.get("projected_amount") || 0).toFixed(2), projected_currency: String(values.get("projected_currency") || "EUR").toUpperCase(),
+      projected_amount: Number(values.get("projected_amount") || 0).toFixed(2), projected_currency: normalizeCurrency(values.get("projected_currency"), trip.currency),
       sort_order: existing?.sort_order || day.activities.length + 1, enrichment_source: "", enrichment_confidence: "unverified",
     });
     if (item.check_in_date && item.check_out_date && item.check_out_date < item.check_in_date) return showToast("Check-out must be on or after check-in.");
@@ -893,7 +1076,7 @@ root.addEventListener("submit", async (event) => {
     const expense = existing || { id: id() };
     Object.assign(expense, {
       title: String(values.get("title")).trim(), day_date: String(values.get("day_date")),
-      amount: Number(values.get("amount")).toFixed(2), currency: String(values.get("currency")).toUpperCase(),
+      amount: Number(values.get("amount")).toFixed(2), currency: normalizeCurrency(values.get("currency"), trip.currency),
       category: String(values.get("category")), paid_by: String(values.get("paid_by") || "").trim(),
     });
     if (expense.day_date < trip.start_date || expense.day_date > trip.end_date) return showToast("Expense date must be within the trip.");
@@ -908,6 +1091,190 @@ function normalizeWebsite(value) {
   return /^https?:\/\//i.test(text) ? text : `https://${text}`;
 }
 
+function wirePlaceAutocompletes() {
+  const trip = selectedTrip();
+  if (!trip) return;
+  root.querySelectorAll(".place-autocomplete").forEach((picker) => {
+    const input = picker.querySelector('[name="location"]');
+    const results = picker.querySelector("[data-place-results]");
+    const status = picker.querySelector(".place-status");
+    const gpsButton = picker.querySelector("[data-use-current-location]");
+    const lat = picker.querySelector('[name="lat"]');
+    const lon = picker.querySelector('[name="lon"]');
+    const form = picker.closest("form");
+    const day = trip.days.find((item) => item.id === form?.dataset.dayId);
+    let timer;
+    let controller;
+    let sequence = 0;
+    const gpsChoice = { gps: true };
+
+    function close() {
+      results.hidden = true;
+      input.setAttribute("aria-expanded", "false");
+    }
+
+    function choose(place) {
+      if (place?.gps) {
+        useCurrentLocation();
+        return;
+      }
+      input.value = String(place.name || place.display_name || "").split(",")[0].trim();
+      const address = form.querySelector('[name="address"]');
+      if (address) address.value = place.display_name || input.value;
+      if (lat) lat.value = place.lat || "";
+      if (lon) lon.value = place.lon || "";
+      status.textContent = "Place selected from OpenStreetMap. You can still edit every field.";
+      close();
+    }
+
+    function pinnedLabel(latitude, longitude) {
+      return `Pinned Location (${Number(latitude).toFixed(4)}, ${Number(longitude).toFixed(4)})`;
+    }
+
+    function renderMatches(matches = []) {
+      results.replaceChildren();
+      const choices = [gpsChoice, ...matches];
+      choices.forEach((place) => {
+        const option = document.createElement("li");
+        option.setAttribute("role", "option");
+        if (place.gps) {
+          option.className = "gps-option";
+          option.textContent = "📍 Use my current location";
+        } else {
+          option.textContent = place.display_name;
+        }
+        option.addEventListener("pointerdown", (event) => event.preventDefault());
+        option.addEventListener("click", () => choose(place));
+        results.append(option);
+      });
+      results.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+    }
+
+    function applyPin(latitude, longitude, place = {}) {
+      const details = place.address || {};
+      const namedetails = place.namedetails || {};
+      const resolvedName = place.name || place.place_name || namedetails.name
+        || details.amenity || details.tourism || details.building || details.road
+        || String(place.display_name || "").split(",")[0];
+      input.value = resolvedName || pinnedLabel(latitude, longitude);
+      const address = form.querySelector('[name="address"]');
+      if (address) address.value = place.display_name || (
+        typeof place.address === "string" ? place.address : ""
+      );
+      if (lat) lat.value = String(latitude);
+      if (lon) lon.value = String(longitude);
+      close();
+    }
+
+    function locationError(error) {
+      if (error?.code === 1) {
+        status.textContent = "Location access denied — you can type a place name manually.";
+      } else if (error?.code === 3) {
+        status.textContent = "Location request timed out — you can type a place name manually.";
+      } else {
+        status.textContent = "Location is unavailable — you can type a place name manually.";
+      }
+    }
+
+    function useCurrentLocation() {
+      if (!("geolocation" in navigator)) {
+        locationError({ code: 2 });
+        return;
+      }
+      status.textContent = "Locating...";
+      gpsButton.disabled = true;
+      navigator.geolocation.getCurrentPosition(async (position) => {
+        const latitude = position.coords.latitude;
+        const longitude = position.coords.longitude;
+        if (!navigator.onLine) {
+          applyPin(latitude, longitude);
+          status.textContent = "Pinned current coordinates offline. You can add details manually.";
+          gpsButton.disabled = false;
+          return;
+        }
+        status.textContent = "Locating... Finding the address...";
+        const params = new URLSearchParams({
+          format: "jsonv2", lat: String(latitude), lon: String(longitude),
+          addressdetails: "1", namedetails: "1", "accept-language": "en",
+        });
+        try {
+          const response = await fetch(`https://nominatim.openstreetmap.org/reverse?${params}`, {
+            headers: { Accept: "application/json" },
+          });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const place = await response.json();
+          applyPin(latitude, longitude, place);
+          status.textContent = "Current location added. You can still edit the name and address.";
+        } catch (error) {
+          applyPin(latitude, longitude);
+          status.textContent = "Location pinned; address lookup was unavailable. You can type it manually.";
+          console.warn("Reverse geocoding unavailable", error);
+        } finally {
+          gpsButton.disabled = false;
+        }
+      }, (error) => {
+        locationError(error);
+        gpsButton.disabled = false;
+      }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
+    }
+
+    async function search() {
+      clearTimeout(timer);
+      controller?.abort();
+      close();
+      renderMatches();
+      const query = input.value.trim();
+      if (query.length < 2) {
+        status.textContent = "Choose your current location or type a venue, branch, or stop.";
+        return;
+      }
+      if (!navigator.onLine) {
+        status.textContent = "Offline — keep the typed place and address.";
+        return;
+      }
+      const requestId = ++sequence;
+      timer = setTimeout(async () => {
+        controller = new AbortController();
+        status.textContent = "Searching nearby places…";
+        const selectedCities = day?.cities?.length ? day.cities : trip.cities;
+        const countryCodes = [...new Set(selectedCities.map((city) => city.country_code).filter(Boolean))];
+        const cityBias = selectedCities.map((city) => city.name).filter(Boolean).join(", ");
+        const countryBias = [...new Set(selectedCities.map((city) => city.country).filter(Boolean))].join(", ");
+        const params = new URLSearchParams({
+          q: [query, cityBias, countryBias].filter(Boolean).join(", "),
+          format: "jsonv2", addressdetails: "1", limit: "8", "accept-language": "en",
+        });
+        if (countryCodes.length) params.set("countrycodes", countryCodes.join(",").toLowerCase());
+        try {
+          const response = await fetch(`https://nominatim.openstreetmap.org/search?${params}`, {
+            signal: controller.signal, headers: { Accept: "application/json" },
+          });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const matches = await response.json();
+          if (requestId !== sequence) return;
+          renderMatches(matches);
+          status.textContent = matches.length
+            ? "Select a result from © OpenStreetMap contributors, or keep the typed place."
+            : "No place match — your typed place and address will still be saved.";
+        } catch (error) {
+          if (error.name !== "AbortError" && requestId === sequence) {
+            status.textContent = "Place search unavailable — keep the typed place and address.";
+          }
+        }
+      }, 350);
+    }
+    input.addEventListener("input", () => {
+      if (lat) lat.value = "";
+      if (lon) lon.value = "";
+      search();
+    });
+    input.addEventListener("focus", search);
+    gpsButton.addEventListener("click", useCurrentLocation);
+    input.addEventListener("blur", () => setTimeout(close, 100));
+  });
+}
+
 root.addEventListener("click", async (event) => {
   if (event.target.closest("[data-load-sample]")) {
     const tripRef = push(ref(database, "trips"));
@@ -917,6 +1284,7 @@ root.addEventListener("click", async (event) => {
       title: "Rome to Zurich",
       destination: "Rome · Zurich",
       countries: ["ITALY", "SWITZERLAND"],
+      currency: "EUR",
       cities: [
         { name: "Rome", label: "Rome, ITALY", country: "ITALY", country_code: "IT", timezone: "Europe/Rome" },
         { name: "Zurich", label: "Zurich, SWITZERLAND", country: "SWITZERLAND", country_code: "CH", timezone: "Europe/Zurich" },

@@ -1,5 +1,6 @@
 import json
 import logging
+import math
 import re
 from collections import defaultdict
 from contextlib import asynccontextmanager
@@ -41,6 +42,7 @@ from agents import refresh_trip
 from agents.briefing_agent import deliver_trip_created, export_calendar
 from travel_links import (
     activity_address,
+    activity_navigation_location,
     activity_phone,
     activity_website,
     directions_url,
@@ -73,6 +75,49 @@ ITEM_CATEGORY_DEFAULTS = {
     "rental": "Rental",
     "ticket": "Leisure",
     "shopping": "Other",
+}
+COUNTRY_CURRENCY_CODES = {
+    "AD": "EUR", "AE": "AED", "AF": "AFN", "AG": "XCD", "AL": "ALL", "AM": "AMD",
+    "AO": "AOA", "AR": "ARS", "AT": "EUR", "AU": "AUD", "AZ": "AZN", "BA": "BAM",
+    "BB": "BBD", "BD": "BDT", "BE": "EUR", "BF": "XOF", "BG": "BGN", "BH": "BHD",
+    "BI": "BIF", "BJ": "XOF", "BN": "BND", "BO": "BOB", "BR": "BRL", "BS": "BSD",
+    "BT": "BTN", "BW": "BWP", "BY": "BYN", "BZ": "BZD", "CA": "CAD", "CD": "CDF",
+    "CF": "XAF", "CG": "XAF", "CH": "CHF", "CI": "XOF", "CL": "CLP", "CM": "XAF",
+    "CN": "CNY", "CO": "COP", "CR": "CRC", "CU": "CUP", "CV": "CVE", "CY": "EUR",
+    "CZ": "CZK", "DE": "EUR", "DJ": "DJF", "DK": "DKK", "DM": "XCD", "DO": "DOP",
+    "DZ": "DZD", "EC": "USD", "EE": "EUR", "EG": "EGP", "ER": "ERN", "ES": "EUR",
+    "ET": "ETB", "FI": "EUR", "FJ": "FJD", "FM": "USD", "FR": "EUR", "GA": "XAF",
+    "GB": "GBP", "GD": "XCD", "GE": "GEL", "GH": "GHS", "GM": "GMD", "GN": "GNF",
+    "GQ": "XAF", "GR": "EUR", "GT": "GTQ", "GW": "XOF", "GY": "GYD", "HN": "HNL",
+    "HR": "EUR", "HT": "HTG", "HU": "HUF", "ID": "IDR", "IE": "EUR", "IL": "ILS",
+    "IN": "INR", "IQ": "IQD", "IR": "IRR", "IS": "ISK", "IT": "EUR", "JM": "JMD",
+    "JO": "JOD", "JP": "JPY", "KE": "KES", "KG": "KGS", "KH": "KHR", "KI": "AUD",
+    "KM": "KMF", "KN": "XCD", "KP": "KPW", "KR": "KRW", "KW": "KWD", "KZ": "KZT",
+    "LA": "LAK", "LB": "LBP", "LC": "XCD", "LI": "CHF", "LK": "LKR", "LR": "LRD",
+    "LS": "LSL", "LT": "EUR", "LU": "EUR", "LV": "EUR", "LY": "LYD", "MA": "MAD",
+    "MC": "EUR", "MD": "MDL", "ME": "EUR", "MG": "MGA", "MH": "USD", "MK": "MKD",
+    "ML": "XOF", "MM": "MMK", "MN": "MNT", "MR": "MRU", "MT": "EUR", "MU": "MUR",
+    "MV": "MVR", "MW": "MWK", "MX": "MXN", "MY": "MYR", "MZ": "MZN", "NA": "NAD",
+    "NE": "XOF", "NG": "NGN", "NI": "NIO", "NL": "EUR", "NO": "NOK", "NP": "NPR",
+    "NR": "AUD", "NZ": "NZD", "OM": "OMR", "PA": "PAB", "PE": "PEN", "PG": "PGK",
+    "PH": "PHP", "PK": "PKR", "PL": "PLN", "PS": "ILS", "PT": "EUR", "PW": "USD",
+    "PY": "PYG", "QA": "QAR", "RO": "RON", "RS": "RSD", "RU": "RUB", "RW": "RWF",
+    "SA": "SAR", "SB": "SBD", "SC": "SCR", "SD": "SDG", "SE": "SEK", "SG": "SGD",
+    "SI": "EUR", "SK": "EUR", "SL": "SLE", "SM": "EUR", "SN": "XOF", "SO": "SOS",
+    "SR": "SRD", "SS": "SSP", "ST": "STN", "SV": "USD", "SY": "SYP", "SZ": "SZL",
+    "TD": "XAF", "TG": "XOF", "TH": "THB", "TJ": "TJS", "TL": "USD", "TM": "TMT",
+    "TN": "TND", "TO": "TOP", "TR": "TRY", "TT": "TTD", "TV": "AUD", "TW": "TWD",
+    "TZ": "TZS", "UA": "UAH", "UG": "UGX", "US": "USD", "UY": "UYU", "UZ": "UZS",
+    "VC": "XCD", "VE": "VES", "VN": "VND", "VU": "VUV", "WS": "WST", "YE": "YER",
+    "ZA": "ZAR", "ZM": "ZMW", "ZW": "USD",
+}
+CURRENCY_SYMBOLS = {
+    "AED": "د.إ", "ARS": "$", "AUD": "$", "BRL": "R$", "CAD": "$", "CHF": "Fr",
+    "CNY": "¥", "CZK": "Kč", "DKK": "kr", "EGP": "£", "EUR": "€", "GBP": "£",
+    "HKD": "$", "HUF": "Ft", "IDR": "Rp", "ILS": "₪", "INR": "₹", "JPY": "¥",
+    "KRW": "₩", "MXN": "$", "NOK": "kr", "NZD": "$", "PLN": "zł", "RUB": "₽",
+    "SEK": "kr", "SGD": "$", "THB": "฿", "TRY": "₺", "TWD": "$", "UAH": "₴",
+    "USD": "$", "ZAR": "R",
 }
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -327,6 +372,49 @@ def validate_countries(countries: list[str], db: Session) -> tuple[list[str], li
     return [record.name for record in selected], selected
 
 
+def currency_catalog() -> list[dict[str, str]]:
+    currencies = []
+    for code in sorted(set(COUNTRY_CURRENCY_CODES.values())):
+        currency = pycountry.currencies.get(alpha_3=code)
+        if currency:
+            currencies.append({
+                "code": code,
+                "name": currency.name,
+                "symbol": CURRENCY_SYMBOLS.get(code, ""),
+                "label": f"{code} – {currency.name}" + (
+                    f" ({CURRENCY_SYMBOLS[code]})" if code in CURRENCY_SYMBOLS else ""
+                ),
+            })
+    known = {item["code"] for item in currencies}
+    for currency in sorted(pycountry.currencies, key=lambda item: item.alpha_3):
+        if currency.alpha_3 and currency.alpha_3 not in known:
+            currencies.append({
+                "code": currency.alpha_3,
+                "name": currency.name,
+                "symbol": CURRENCY_SYMBOLS.get(currency.alpha_3, ""),
+                "label": f"{currency.alpha_3} – {currency.name}" + (
+                    f" ({CURRENCY_SYMBOLS[currency.alpha_3]})"
+                    if currency.alpha_3 in CURRENCY_SYMBOLS else ""
+                ),
+            })
+    return currencies
+
+
+def validate_currency(value: str) -> str:
+    code = " ".join(value.split()).upper()
+    if not re.fullmatch(r"[A-Z]{3}", code) or not any(
+        item["code"] == code for item in currency_catalog()
+    ):
+        raise HTTPException(status_code=422, detail="Select a valid ISO 4217 currency")
+    return code
+
+
+def default_currency(country_records: list[Country]) -> str:
+    if not country_records:
+        return "EUR"
+    return COUNTRY_CURRENCY_CODES.get(country_records[0].code, "USD")
+
+
 def derive_timezones(country_records: list[Country], db: Session) -> tuple[str, list[str]]:
     if not country_records:
         return "", []
@@ -415,7 +503,7 @@ def home(request: Request, db: Session = Depends(get_db)):
     trips = db.scalars(select(Trip).order_by(Trip.id.desc())).all()
     return templates.TemplateResponse(
         request=request, name="index.html",
-        context={"trips": trips, "trip": None},
+        context={"trips": trips, "trip": None, "currencies": currency_catalog()},
     )
 
 
@@ -432,6 +520,18 @@ def list_countries(q: str = Query("", max_length=100), db: Session = Depends(get
         .limit(20)
     ).all()
     return [{"code": record.code, "name": record.name} for record in records]
+
+
+@app.get("/api/currencies")
+def list_currencies(q: str = Query("", max_length=100)):
+    query = canonical_name(q)
+    currencies = currency_catalog()
+    if query:
+        currencies = [
+            item for item in currencies
+            if query in canonical_name(f"{item['code']} {item['name']} {item['symbol']}")
+        ]
+    return currencies
 
 
 def normalize_lookup_email(value: str) -> str:
@@ -560,6 +660,7 @@ def list_timezones(
         "primary": primary,
         "timezones": applicable,
         "countries": selected_names,
+        "currency": default_currency(selected_records),
         "fallback": "Etc/UTC is used only when IANA has no country-specific entry.",
     }
 
@@ -572,7 +673,7 @@ def itinerary_api(trip_id: int, response: Response, db: Session = Depends(get_db
     for day in trip.days:
         activities = []
         for activity in day.activities:
-            place = activity_address(activity)
+            place = activity_navigation_location(activity)
             address = activity.address or (
                 activity.enriched_address if activity.enrichment_source == "OpenStreetMap" else ""
             )
@@ -581,7 +682,9 @@ def itinerary_api(trip_id: int, response: Response, db: Session = Depends(get_db
                 "is_timed": activity.is_timed, "city_tag": activity.city_tag,
                 "title": activity.title, "item_type": activity.item_type,
                 "sort_order": activity.sort_order, "category": activity.category,
-                "location": activity.location, "address": address, "phone": activity_phone(activity),
+                "location": activity.location, "address": address,
+                "latitude": activity.latitude, "longitude": activity.longitude,
+                "phone": activity_phone(activity),
                 "website": activity_website(activity),
                 "confirmation_code": activity.confirmation_code, "notes": activity.notes,
                 "projected_amount": format(activity.projected_amount, ".2f"),
@@ -616,6 +719,7 @@ def itinerary_api(trip_id: int, response: Response, db: Session = Depends(get_db
     return {
         "id": trip.id, "title": trip.title, "destination": trip.destination,
         "countries": json.loads(trip.countries_json), "cities": json.loads(trip.cities_json or "[]"),
+        "currency": trip.currency, "currency_customized": trip.currency_customized,
         "start_date": trip.start_date,
         "end_date": trip.end_date, "timezone": trip.timezone,
         "timezones": json.loads(trip.timezones_json or "[]"),
@@ -625,6 +729,129 @@ def itinerary_api(trip_id: int, response: Response, db: Session = Depends(get_db
             "amount": format(expense.amount, ".2f"), "currency": expense.currency,
             "category": expense.category, "paid_by": expense.paid_by,
         } for expense in trip.expenses],
+    }
+
+
+@app.get("/api/places")
+async def search_places(
+    q: str = Query(..., min_length=2, max_length=200),
+    city: str = Query("", max_length=200),
+    country: list[str] = Query([]),
+):
+    country_codes = []
+    for code in country:
+        normalized = code.strip().upper()
+        country_record = pycountry.countries.get(alpha_2=normalized)
+        if normalized and country_record is None:
+            try:
+                country_record = pycountry.countries.lookup(code)
+            except LookupError:
+                country_record = None
+        if normalized and country_record is None:
+            raise HTTPException(status_code=422, detail="Invalid country code")
+        resolved = country_record.alpha_2 if country_record else ""
+        if resolved and resolved not in country_codes:
+            country_codes.append(resolved)
+    query = ", ".join(part for part in (q.strip(), city.strip()) if part)
+    params = {
+        "q": query,
+        "format": "jsonv2",
+        "addressdetails": 1,
+        "namedetails": 1,
+        "limit": 6,
+        "accept-language": "en",
+    }
+    if country_codes:
+        params["countrycodes"] = ",".join(country_codes[:20]).lower()
+    try:
+        async with httpx.AsyncClient(timeout=5.0, headers={
+            "User-Agent": "TripSync/1.0 (travel itinerary planner)"
+        }) as client:
+            response = await client.get("https://nominatim.openstreetmap.org/search", params=params)
+            response.raise_for_status()
+            payload = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail="Place search is unavailable") from exc
+    if not isinstance(payload, list):
+        raise HTTPException(status_code=503, detail="Place search returned an invalid response")
+    results = []
+    for place in payload:
+        if not isinstance(place, dict):
+            continue
+        display_name = " ".join(str(place.get("display_name") or "").split())
+        namedetails = place.get("namedetails")
+        name = place.get("name")
+        if not name and isinstance(namedetails, dict):
+            name = namedetails.get("name")
+        name = " ".join(str(name or display_name.split(",")[0]).split())
+        try:
+            latitude = float(place["lat"])
+            longitude = float(place["lon"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if display_name and name:
+            results.append({
+                "place_name": name,
+                "location": name,
+                "address": display_name,
+                "lat": latitude,
+                "lon": longitude,
+            })
+    return results
+
+
+@app.get("/api/geo/reverse")
+async def reverse_geocode(
+    lat: float = Query(..., ge=-90, le=90),
+    lon: float = Query(..., ge=-180, le=180),
+):
+    params = {
+        "lat": lat,
+        "lon": lon,
+        "format": "jsonv2",
+        "addressdetails": 1,
+        "namedetails": 1,
+        "accept-language": "en",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=5.0, headers={
+            "User-Agent": "TripSync/1.0 (travel itinerary planner)"
+        }) as client:
+            response = await client.get(
+                "https://nominatim.openstreetmap.org/reverse", params=params
+            )
+            response.raise_for_status()
+            payload = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(
+            status_code=503, detail="Address lookup is unavailable"
+        ) from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=503, detail="Address lookup returned an invalid response"
+        )
+    address = " ".join(str(payload.get("display_name") or "").split())
+    details = payload.get("address") if isinstance(payload.get("address"), dict) else {}
+    namedetails = (
+        payload.get("namedetails")
+        if isinstance(payload.get("namedetails"), dict) else {}
+    )
+    place_name = (
+        payload.get("name")
+        or namedetails.get("name")
+        or details.get("amenity")
+        or details.get("tourism")
+        or details.get("building")
+        or details.get("road")
+        or (address.split(",")[0] if address else "")
+    )
+    place_name = " ".join(str(place_name or "").split())
+    return {
+        "place_name": place_name,
+        "location": place_name,
+        "address": address,
+        "lat": lat,
+        "lon": lon,
     }
 
 
@@ -727,7 +954,7 @@ def view_trip(trip_id: int, request: Request, db: Session = Depends(get_db)):
         for activity in sorted(
             day.activities, key=lambda item: (item.sort_order, item.time, item.id or 0)
         ):
-            current = activity_address(activity)
+            current = activity_navigation_location(activity)
             if previous and current:
                 routes[activity.id] = {
                     "google": directions_url(previous, current, "google"),
@@ -767,7 +994,9 @@ def view_trip(trip_id: int, request: Request, db: Session = Depends(get_db)):
             "trip_countries": json.loads(trip.countries_json),
             "trip_timezones": json.loads(trip.timezones_json or "[]"),
             "trip_cities": trip_cities,
+            "trip_currency": trip.currency,
             "day_city_lists": {day.id: parse_day_cities(day) for day in trip.days},
+            "currencies": currency_catalog(),
             "item_category_defaults": ITEM_CATEGORY_DEFAULTS,
         },
     )
@@ -805,6 +1034,8 @@ def create_trip(
     end_date: date = Form(...),
     countries: list[str] = Form([]),
     cities: list[str] = Form([]),
+    currency: str = Form(""),
+    currency_manual: bool = Form(False),
     participants: str = Form(""),
     db: Session = Depends(get_db),
 ):
@@ -814,6 +1045,8 @@ def create_trip(
     selected_countries, selected_records = validate_countries(countries, db)
     selected_cities = validate_cities(cities, selected_records, destination)
     primary_timezone, timezones_json = trip_timezone_state(selected_records, db)
+    derived_currency = default_currency(selected_records)
+    selected_currency = validate_currency(currency) if currency.strip() else derived_currency
     destination = " · ".join(city["name"] for city in selected_cities)
     duration = (end_date - start_date).days
     if duration < 0:
@@ -833,6 +1066,8 @@ def create_trip(
         participants_json=json.dumps(emails),
         countries_json=json.dumps(selected_countries, ensure_ascii=False),
         cities_json=json.dumps(selected_cities, ensure_ascii=False),
+        currency=selected_currency,
+        currency_customized=currency_manual or selected_currency != derived_currency,
     )
     first_city = selected_cities[0]
     trip.days = [
@@ -884,6 +1119,7 @@ def load_sample(tasks: BackgroundTasks, db: Session = Depends(get_db)):
         participants_json=json.dumps(sample["participants"]),
         countries_json=json.dumps(selected_countries, ensure_ascii=False),
         cities_json=json.dumps(sample_cities, ensure_ascii=False),
+        currency=default_currency(selected_records),
     )
     for day_data in sample["days"]:
         day = DayPlan(
@@ -913,22 +1149,60 @@ def load_sample(tasks: BackgroundTasks, db: Session = Depends(get_db)):
 
 
 @app.post("/trips/{trip_id}/countries")
+@app.post("/trips/{trip_id}/destinations")
 def edit_trip_countries(
-    trip_id: int, tasks: BackgroundTasks, countries: list[str] = Form([]), db: Session = Depends(get_db)
+    trip_id: int, tasks: BackgroundTasks, countries: list[str] = Form([]),
+    cities: Optional[list[str]] = Form(None), currency: str = Form(""),
+    currency_manual: bool = Form(False), db: Session = Depends(get_db),
 ):
     selected_countries, selected_records = validate_countries(countries, db)
     trip = trip_or_404(db, trip_id)
-    if any(day.country and day.country not in selected_countries for day in trip.days):
-        raise HTTPException(status_code=422, detail="Reassign days before removing their country")
+    existing_cities = stored_list(trip.cities_json)
+    if cities is None:
+        selected_cities = [
+            city for city in existing_cities
+            if not city.get("country") or city.get("country") in selected_countries
+        ]
+    else:
+        selected_cities = validate_cities(cities, selected_records, trip.destination)
+    selected_city_keys = {
+        (canonical_name(city.get("name", "")), str(city.get("country_code", "")).upper())
+        for city in selected_cities
+    }
     trip.countries_json = json.dumps(selected_countries, ensure_ascii=False)
     trip.timezone, trip.timezones_json = trip_timezone_state(selected_records, db)
-    trip_cities = json.loads(trip.cities_json or "[]")
-    trip.cities_json = json.dumps([
-        city for city in trip_cities
-        if city.get("country") in selected_countries or not city.get("country")
-    ], ensure_ascii=False)
-    remaining_cities = json.loads(trip.cities_json)
-    trip.destination = " · ".join(city["name"] for city in remaining_cities)
+    trip.cities_json = json.dumps(selected_cities, ensure_ascii=False)
+    trip.destination = " · ".join(city["name"] for city in selected_cities)
+    for day in trip.days:
+        day_cities = [
+            city for city in parse_day_cities(day)
+            if ((
+                canonical_name(city.get("name", "")),
+                str(city.get("country_code", "")).upper(),
+            ) in selected_city_keys or any(
+                canonical_name(city.get("name", "")) == canonical_name(candidate.get("name", ""))
+                and (
+                    not city.get("country")
+                    or canonical_name(city.get("country", ""))
+                    == canonical_name(candidate.get("country", ""))
+                )
+                for candidate in selected_cities
+            ))
+        ]
+        day.cities_json = json.dumps(day_cities, ensure_ascii=False)
+        day.city = day_cities[0]["name"] if day_cities else ""
+        if day.country not in selected_countries:
+            day.country = ""
+        valid_names = {canonical_name(city["name"]) for city in day_cities}
+        for activity in day.activities:
+            if activity.city_tag and canonical_name(activity.city_tag) not in valid_names:
+                activity.city_tag = ""
+    derived_currency = default_currency(selected_records)
+    if currency.strip() and currency_manual:
+        trip.currency = validate_currency(currency)
+        trip.currency_customized = True
+    if not trip.currency_customized:
+        trip.currency = derived_currency
     schedule_refresh(db, tasks, trip_id)
     return redirect_to_trip(trip_id)
 
@@ -942,6 +1216,8 @@ def activity_form(
     ] = Form("attraction"),
     category: str = Form("", max_length=30),
     location: str = Form("", max_length=200),
+    latitude: str = Form(""),
+    longitude: str = Form(""),
     city_tag: str = Form("", max_length=200),
     address: str = Form("", max_length=300),
     phone: str = Form("", max_length=50),
@@ -951,7 +1227,7 @@ def activity_form(
     check_in_value: str = Form("", alias="check_in_date"),
     check_out_value: str = Form("", alias="check_out_date"),
     projected_amount: str = Form(""),
-    projected_currency: str = Form("EUR", min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$"),
+    projected_currency: str = Form("", max_length=3),
 ):
     if not title.strip():
         raise HTTPException(status_code=422, detail="Title is required")
@@ -1010,15 +1286,30 @@ def activity_form(
     category = category.strip() or ITEM_CATEGORY_DEFAULTS[item_type]
     if category not in ACTIVITY_CATEGORIES:
         raise HTTPException(status_code=422, detail="Select a valid expense category")
+    coordinates = []
+    for raw, maximum in ((latitude, 90), (longitude, 180)):
+        if not raw.strip():
+            coordinates.append(None)
+            continue
+        try:
+            coordinate = float(raw)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Select a place with valid coordinates") from exc
+        if not math.isfinite(coordinate) or abs(coordinate) > maximum:
+            raise HTTPException(status_code=422, detail="Select a place with valid coordinates")
+        coordinates.append(coordinate)
+    if (coordinates[0] is None) != (coordinates[1] is None):
+        raise HTTPException(status_code=422, detail="Both latitude and longitude are required")
     return {
         "time": parsed_time, "is_timed": is_timed, "title": title.strip(),
         "item_type": item_type, "category": category,
         "location": location.strip(), "address": address.strip(), "phone": phone.strip(),
+        "latitude": coordinates[0], "longitude": coordinates[1],
         "city_tag": " ".join(city_tag.split()), "website": website,
         "confirmation_code": confirmation_code.strip(),
         "notes": notes.strip(), "check_in_date": check_in_date,
         "check_out_date": check_out_date, "projected_amount": amount,
-        "projected_currency": projected_currency.upper(),
+        "projected_currency": validate_currency(projected_currency) if projected_currency.strip() else "",
     }
 
 
@@ -1026,7 +1317,7 @@ def expense_form(
     day_date: date = Form(...),
     title: str = Form(..., min_length=1, max_length=200),
     amount: Decimal = Form(..., gt=0, max_digits=12, decimal_places=2),
-    currency: str = Form(..., min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$"),
+    currency: str = Form("", max_length=3),
     category: Literal["Food", "Transportation", "Accommodation", "Leisure", "Other"] = Form(...),
     paid_by: str = Form("", max_length=200),
 ):
@@ -1034,7 +1325,8 @@ def expense_form(
         raise HTTPException(status_code=422, detail="A title and finite amount are required")
     return {
         "day_date": day_date, "title": title.strip(), "amount": amount,
-        "currency": currency.upper(), "category": category, "paid_by": paid_by.strip(),
+        "currency": validate_currency(currency) if currency.strip() else "",
+        "category": category, "paid_by": paid_by.strip(),
     }
 
 
@@ -1140,6 +1432,7 @@ def edit_day(
 @app.post("/trips/{trip_id}/days/{day_id}/activities")
 def add_activity(trip_id: int, day_id: int, tasks: BackgroundTasks, values: dict = Depends(activity_form), db: Session = Depends(get_db)):
     day = day_or_404(db, trip_id, day_id)
+    values["projected_currency"] = values["projected_currency"] or day.trip.currency
     validate_activity_dates(day.trip, values)
     validate_activity_city(day, values)
     activity = Activity(day_id=day_id, **values)
@@ -1162,6 +1455,7 @@ def add_activity(trip_id: int, day_id: int, tasks: BackgroundTasks, values: dict
 @app.post("/trips/{trip_id}/days/{day_id}/activities/{activity_id}/edit")
 def edit_activity(trip_id: int, day_id: int, activity_id: int, tasks: BackgroundTasks, values: dict = Depends(activity_form), db: Session = Depends(get_db)):
     activity = activity_or_404(db, trip_id, day_id, activity_id)
+    values["projected_currency"] = values["projected_currency"] or activity.projected_currency
     validate_activity_dates(activity.day.trip, values)
     validate_activity_city(activity.day, values)
     if any(
@@ -1223,6 +1517,7 @@ def expense_or_404(db: Session, trip_id: int, expense_id: int) -> Expense:
 @app.post("/trips/{trip_id}/expenses")
 def add_expense(trip_id: int, values: dict = Depends(expense_form), db: Session = Depends(get_db)):
     trip = trip_or_404(db, trip_id)
+    values["currency"] = values["currency"] or trip.currency
     validate_expense_day(trip, values["day_date"])
     db.add(Expense(trip_id=trip_id, **values))
     db.commit()
@@ -1233,6 +1528,7 @@ def add_expense(trip_id: int, values: dict = Depends(expense_form), db: Session 
 def edit_expense(trip_id: int, expense_id: int, values: dict = Depends(expense_form), db: Session = Depends(get_db)):
     trip = trip_or_404(db, trip_id)
     expense = expense_or_404(db, trip_id, expense_id)
+    values["currency"] = values["currency"] or expense.currency
     validate_expense_day(trip, values["day_date"])
     for name, value in values.items():
         setattr(expense, name, value)

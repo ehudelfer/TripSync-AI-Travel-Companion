@@ -32,6 +32,12 @@ def activity_address(activity) -> str:
     ) or activity.location or activity.title or ""
 
 
+def activity_navigation_location(activity) -> str:
+    if activity.latitude is not None and activity.longitude is not None:
+        return f"{activity.latitude},{activity.longitude}"
+    return activity_address(activity)
+
+
 def activity_phone(activity) -> str:
     return activity.phone or (
         activity.enriched_phone if activity.enrichment_source == "OpenStreetMap" else ""

@@ -41,7 +41,7 @@ def test_manifest_icons_and_service_worker_are_served():
         assert "javascript" in worker.headers["content-type"]
         assert worker.headers["service-worker-allowed"] == "/"
         assert worker.headers["cache-control"] == "no-cache"
-        assert 'tripsync-shell-v11' in worker.text
+        assert 'tripsync-shell-v13' in worker.text
         assert "registration.scope" in worker.text
         assert "await fetch(request)" in worker.text
     finally:
@@ -108,3 +108,36 @@ def test_github_pages_app_and_firebase_modular_sdk_are_available():
     assert all(category in script for category in (
         "Food", "Transportation", "Accommodation", "Leisure", "Other"
     ))
+
+
+def test_place_autocomplete_preserves_offline_free_text_and_queues_mutations():
+    repository = Path(__file__).resolve().parent.parent
+    local = (repository / "static" / "app.js").read_text(encoding="utf-8")
+    cloud = (repository / "static" / "cloud-app.js").read_text(encoding="utf-8")
+
+    for script in (local, cloud):
+        assert "navigator.onLine" in script
+        assert "latitude" in script and "longitude" in script
+        assert "address" in script
+    assert 'if (!navigator.onLine) return;' in local
+    assert "tripsync-offline-mutations-v1" in local
+    assert "localStorage" in cloud and "pendingTrips" in cloud
+
+
+def test_gps_location_option_and_fallback_are_present_on_all_frontends():
+    repository = Path(__file__).resolve().parent.parent
+    template = (repository / "templates" / "index.html").read_text(encoding="utf-8")
+    local = (repository / "static" / "app.js").read_text(encoding="utf-8")
+    cloud = (repository / "static" / "cloud-app.js").read_text(encoding="utf-8")
+
+    assert "Use my current location" in template
+    assert "data-use-current-location" in template
+    for script in (local, cloud):
+        assert "navigator.geolocation.getCurrentPosition" in script
+        assert "enableHighAccuracy: true, timeout: 10000, maximumAge: 60000" in script
+        assert "📍 Use my current location" in script
+        assert "Pinned Location (" in script
+        assert "Location access denied" in script
+        assert "Locating..." in script
+    assert "/api/geo/reverse" in local
+    assert "nominatim.openstreetmap.org/reverse" in cloud

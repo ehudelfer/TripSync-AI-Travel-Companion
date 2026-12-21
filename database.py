@@ -7,7 +7,7 @@ from typing import Optional
 from uuid import uuid4
 
 import pycountry
-from sqlalchemy import Boolean, Date, ForeignKey, Integer, Numeric, String, Text, Time, create_engine, event, inspect, select
+from sqlalchemy import Boolean, Date, Float, ForeignKey, Integer, Numeric, String, Text, Time, create_engine, event, inspect, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 
@@ -39,6 +39,10 @@ class Trip(Base):
     countries_json: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")
     cities_json: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")
     timezones_json: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")
+    currency: Mapped[str] = mapped_column(String(3), default="EUR", server_default="EUR")
+    currency_customized: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="0"
+    )
     start_date: Mapped[dt.date] = mapped_column(Date)
     end_date: Mapped[dt.date] = mapped_column(Date)
     timezone: Mapped[str] = mapped_column(String(100))
@@ -90,6 +94,8 @@ class Activity(Base):
     location: Mapped[str] = mapped_column(String(200), default="")
     city_tag: Mapped[str] = mapped_column(String(200), default="", server_default="")
     address: Mapped[str] = mapped_column(String(300), default="")
+    latitude: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    longitude: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     phone: Mapped[str] = mapped_column(String(50), default="")
     website: Mapped[str] = mapped_column(String(500), default="", server_default="")
     confirmation_code: Mapped[str] = mapped_column(String(100), default="")
@@ -263,6 +269,8 @@ def initialize_database(database_engine=engine):
             "trips": {
                 "cities_json": "TEXT NOT NULL DEFAULT '[]'",
                 "timezones_json": "TEXT NOT NULL DEFAULT '[]'",
+                "currency": "VARCHAR(3) NOT NULL DEFAULT 'EUR'",
+                "currency_customized": "INTEGER NOT NULL DEFAULT 0",
                 "agent_generation": "INTEGER NOT NULL DEFAULT 0",
                 "agent_status": "VARCHAR(300) NOT NULL DEFAULT 'Not yet run'",
             },
@@ -276,6 +284,8 @@ def initialize_database(database_engine=engine):
                 "is_timed": "INTEGER NOT NULL DEFAULT 1",
                 "website": "VARCHAR(500) NOT NULL DEFAULT ''",
                 "city_tag": "VARCHAR(200) NOT NULL DEFAULT ''",
+                "latitude": "REAL",
+                "longitude": "REAL",
                 "check_in_date": "DATE",
                 "check_out_date": "DATE",
                 "projected_amount": "NUMERIC(12, 2) NOT NULL DEFAULT 0",

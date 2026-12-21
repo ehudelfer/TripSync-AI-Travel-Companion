@@ -1,6 +1,7 @@
 const offlineNotice = document.getElementById("offline-notice");
 const offlineSnapshot = document.body.dataset.offlineSnapshot === "true";
 const CLOUD_CACHE_KEY = "tripsync-cloud-snapshots-v1";
+const LOCAL_MUTATION_KEY = "tripsync-offline-mutations-v1";
 const PUBLIC_APP_URL = "https://ehudelfer.github.io/TripSync-AI-Travel-Companion/";
 let cloudStore;
 
@@ -181,20 +182,9 @@ function updateOfflineState() {
   if (offlineNotice) {
     offlineNotice.hidden = !offline;
     offlineNotice.textContent = offlineSnapshot
-      ? "Offline Mode — viewing a saved copy that may be out of date. Reload when connected."
-      : "Offline Mode — changes cannot be saved until you reconnect.";
+      ? "Offline Mode — viewing a saved copy that may be out of date. Changes are queued until reconnect."
+      : "Offline Mode — changes will be queued until you reconnect.";
   }
-  document.querySelectorAll('form button[type="submit"]').forEach((button) => {
-    if (offline) {
-      if (!button.disabled) {
-        button.disabled = true;
-        button.dataset.offlineDisabled = "true";
-      }
-    } else if (button.dataset.offlineDisabled === "true") {
-      button.disabled = false;
-      delete button.dataset.offlineDisabled;
-    }
-  });
 }
 
 window.addEventListener("online", updateOfflineState);
@@ -491,7 +481,24 @@ initializeStaticCloudApp();
 
 document.addEventListener("submit", (event) => {
   if (offlineSnapshot || !navigator.onLine) {
+    const form = event.target;
     event.preventDefault();
+    if (form.method?.toLowerCase() === "post") {
+      try {
+        const pending = JSON.parse(localStorage.getItem(LOCAL_MUTATION_KEY) || "[]");
+        pending.push({
+          action: form.action,
+          method: form.method.toUpperCase(),
+          entries: Array.from(new FormData(form).entries()),
+        });
+        localStorage.setItem(LOCAL_MUTATION_KEY, JSON.stringify(pending));
+        showToast("Saved in Offline Mode. It will sync after reconnection.");
+        form.reset();
+      } catch (error) {
+        showToast("This change could not be queued. Keep this page open and try again.");
+        console.error("Offline mutation queue failed", error);
+      }
+    }
     updateOfflineState();
     return;
   }
@@ -500,6 +507,40 @@ document.addEventListener("submit", (event) => {
     event.preventDefault();
   }
 });
+
+async function flushLocalMutations() {
+  if (!navigator.onLine || offlineSnapshot) return;
+  let pending = [];
+  try {
+    pending = JSON.parse(localStorage.getItem(LOCAL_MUTATION_KEY) || "[]");
+  } catch (error) {
+    console.warn("Could not read offline mutations", error);
+    return;
+  }
+  while (pending.length) {
+    const mutation = pending[0];
+    try {
+      const response = await fetch(mutation.action, {
+        method: mutation.method,
+        body: new URLSearchParams(mutation.entries),
+        headers: { Accept: "application/json" },
+        redirect: "manual",
+      });
+      if (!response.ok && ![302, 303].includes(response.status)) throw new Error(
+        `Offline mutation failed with HTTP ${response.status}`
+      );
+      pending.shift();
+      localStorage.setItem(LOCAL_MUTATION_KEY, JSON.stringify(pending));
+    } catch (error) {
+      console.warn("Offline mutation sync paused", error);
+      break;
+    }
+  }
+  if (!pending.length && document.body.dataset.localTripId) publishLocalTripToCloud();
+}
+
+window.addEventListener("online", flushLocalMutations);
+if (navigator.onLine) flushLocalMutations();
 
 const dashboardToast = document.getElementById("dashboard-toast");
 function showToast(message) {
@@ -599,6 +640,7 @@ document.querySelectorAll("[data-country-picker]").forEach((picker) => {
   });
 
   function notify() {
+    if (selected.size && Array.from(selected.values()).some((item) => !item.code)) return;
     document.dispatchEvent(new CustomEvent("countries-changed", {
       detail: Array.from(selected.values()),
     }));
@@ -695,6 +737,18 @@ document.querySelectorAll("[data-country-picker]").forEach((picker) => {
   wireComboboxKeys(input, results, selectCountry, state);
   countryPickers.push({ picker, selected });
   render();
+  Promise.all(Array.from(selected.values()).map(async (item) => {
+    if (item.code) return;
+    try {
+      const response = await fetch(`/api/countries?${new URLSearchParams({ q: item.name })}`);
+      if (!response.ok) return;
+      const matches = await response.json();
+      const match = matches.find((candidate) => candidate.name === item.name);
+      if (match) selected.set(item.name, match);
+    } catch (error) {
+      console.warn("Could not hydrate saved country metadata", error);
+    }
+  })).then(render);
 });
 
 document.querySelectorAll("[data-city-picker]").forEach((picker) => {
@@ -858,6 +912,10 @@ if (timezoneSummary) {
       const data = await response.json();
       if (requestId !== sequence) return;
       timezoneSummary.textContent = `${data.primary} (primary). Applicable zones: ${data.timezones.join(", ")}.`;
+      const form = timezoneSummary.closest("form");
+      const currency = form?.querySelector("[data-trip-currency]");
+      const manual = form?.querySelector("[data-currency-manual]");
+      if (currency && manual?.value !== "true") currency.value = data.currency;
     } catch (error) {
       if (error.name !== "AbortError" && requestId === sequence) {
         timezoneSummary.textContent = "Could not derive the time zones. Try again.";
@@ -953,6 +1011,191 @@ document.querySelectorAll("[data-day-city-picker]").forEach((picker) => {
   render();
 });
 
+document.querySelectorAll("[data-place-search]").forEach((input) => {
+  const form = input.closest("form");
+  const results = input.parentElement.querySelector(".place-results");
+  const status = input.parentElement.querySelector(".place-status");
+  const gpsButton = input.parentElement.querySelector("[data-use-current-location]");
+  const gpsChoice = { gps: true, place_name: "📍 Use my current location" };
+  const state = { matches: [], activeIndex: -1 };
+  let timer;
+  let controller;
+  let sequence = 0;
+
+  function choose(place) {
+    if (place?.gps) {
+      useCurrentLocation();
+      return;
+    }
+    input.value = place.place_name || place.location || "";
+    const address = form.querySelector('[name="address"]');
+    const latitude = form.querySelector('[name="latitude"]');
+    const longitude = form.querySelector('[name="longitude"]');
+    if (address) address.value = place.address || "";
+    if (latitude) latitude.value = place.lat ?? "";
+    if (longitude) longitude.value = place.lon ?? "";
+    closeCombobox(input, results);
+    input.focus();
+  }
+
+  function renderPlaces(places = []) {
+    results.replaceChildren();
+    state.activeIndex = -1;
+    state.matches = [gpsChoice, ...places];
+    state.matches.forEach((place, index) => {
+      const option = document.createElement("li");
+      option.id = `${input.name}-place-${index}`;
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", "false");
+      if (place.gps) {
+        option.className = "gps-option";
+        option.textContent = place.place_name;
+      } else {
+        const name = document.createElement("strong");
+        name.textContent = place.place_name || place.location;
+        const address = document.createElement("small");
+        address.textContent = place.address || "";
+        option.append(name, address);
+      }
+      option.addEventListener("pointerdown", (event) => event.preventDefault());
+      option.addEventListener("click", () => choose(place));
+      results.append(option);
+    });
+    results.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+  }
+
+  function pinnedLocation(latitude, longitude) {
+    const lat = Number(latitude).toFixed(4);
+    const lon = Number(longitude).toFixed(4);
+    return `Pinned Location (${lat}, ${lon})`;
+  }
+
+  function applyPin(latitude, longitude, place = {}) {
+    input.value = place.place_name || place.location || pinnedLocation(latitude, longitude);
+    form.querySelector('[name="address"]').value = place.address || "";
+    form.querySelector('[name="latitude"]').value = latitude;
+    form.querySelector('[name="longitude"]').value = longitude;
+    closeCombobox(input, results);
+  }
+
+  async function reverseGeocode(latitude, longitude) {
+    const params = new URLSearchParams({ lat: String(latitude), lon: String(longitude) });
+    const response = await fetch(`/api/geo/reverse?${params}`);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.json();
+  }
+
+  function locationError(error) {
+    if (error?.code === 1) {
+      status.textContent = "Location access denied — you can type a place name manually.";
+    } else if (error?.code === 3) {
+      status.textContent = "Location request timed out — you can type a place name manually.";
+    } else {
+      status.textContent = "Location is unavailable — you can type a place name manually.";
+    }
+  }
+
+  function useCurrentLocation() {
+    if (!("geolocation" in navigator)) {
+      locationError({ code: 2 });
+      return;
+    }
+    status.textContent = "Locating...";
+    gpsButton.disabled = true;
+    navigator.geolocation.getCurrentPosition(async (position) => {
+      const latitude = position.coords.latitude;
+      const longitude = position.coords.longitude;
+      if (!navigator.onLine) {
+        applyPin(latitude, longitude);
+        status.textContent = "Pinned current coordinates offline. You can add details manually.";
+        gpsButton.disabled = false;
+        return;
+      }
+      status.textContent = "Locating... Finding the address...";
+      try {
+        const place = await reverseGeocode(latitude, longitude);
+        applyPin(latitude, longitude, place);
+        status.textContent = "Current location added. You can still edit the name and address.";
+      } catch (error) {
+        applyPin(latitude, longitude);
+        status.textContent = "Location pinned; address lookup was unavailable. You can type it manually.";
+        console.warn("Reverse geocoding unavailable", error);
+      } finally {
+        gpsButton.disabled = false;
+      }
+    }, (error) => {
+      locationError(error);
+      gpsButton.disabled = false;
+    }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
+  }
+
+  function search() {
+    clearTimeout(timer);
+    if (controller) controller.abort();
+    const requestId = ++sequence;
+    const query = input.value.trim();
+    closeCombobox(input, results);
+    renderPlaces();
+    if (query.length < 2) {
+      status.textContent = "Choose your current location or type a venue, branch, or stop.";
+      return;
+    }
+    timer = setTimeout(async () => {
+      if (!navigator.onLine) return;
+      let cities = [];
+      try { cities = JSON.parse(input.dataset.dayCities || "[]"); } catch { cities = []; }
+      const cityTag = form.querySelector('[name="city_tag"]')?.value || "";
+      const activeCity = cities.find((city) => city.name === cityTag) || cities[0];
+      const params = new URLSearchParams({ q: query, city: activeCity?.name || "" });
+      if (activeCity?.country_code) params.append("country", activeCity.country_code);
+      else {
+        try {
+          JSON.parse(input.dataset.countries || "[]").forEach((country) => {
+            params.append("country", country);
+          });
+        } catch (error) {
+          console.warn("Could not derive countries for place search", error);
+        }
+      }
+      controller = new AbortController();
+      try {
+        const response = await fetch(`/api/places?${params}`, { signal: controller.signal });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const places = await response.json();
+        if (requestId !== sequence) return;
+        renderPlaces(places);
+      } catch (error) {
+        if (error.name !== "AbortError") {
+          renderPlaces();
+          status.textContent = "Place search unavailable; you can use GPS or keep typing manually.";
+        }
+      }
+    }, 350);
+  }
+
+  input.addEventListener("input", () => {
+    const latitude = form.querySelector('[name="latitude"]');
+    const longitude = form.querySelector('[name="longitude"]');
+    if (latitude) latitude.value = "";
+    if (longitude) longitude.value = "";
+    search();
+  });
+  input.addEventListener("focus", () => search());
+  gpsButton.addEventListener("click", useCurrentLocation);
+  input.addEventListener("blur", () => closeCombobox(input, results));
+  wireComboboxKeys(input, results, choose, state);
+});
+
+document.querySelectorAll("[data-trip-currency]").forEach((select) => {
+  const form = select.closest("form");
+  const marker = form.querySelector("[data-currency-manual]");
+  select.addEventListener("change", () => {
+    marker.value = "true";
+  });
+  form.addEventListener("countries-changed", () => {});
+});
+
 function setItemFormContext(form, mapCategory = false) {
   const type = form.querySelector('[name="item_type"]');
   const category = form.querySelector('[name="category"]');
@@ -1016,6 +1259,7 @@ document.querySelectorAll("[data-quick-add]").forEach((button) => {
 
 document.addEventListener("submit", async (event) => {
   const form = event.target;
+  if (event.defaultPrevented) return;
   if (!form.matches("[data-item-form]")) return;
   if (!form.reportValidity()) return;
   event.preventDefault();

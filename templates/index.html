@@ -18,10 +18,12 @@
   <label>Item type <select name="item_type">{% for item_type in item_types %}<option value="{{ item_type }}" {% if selected_type == item_type %}selected{% endif %}>{{ item_type|title }}</option>{% endfor %}</select></label>
   <label>Time <span class="optional-label">Optional</span><input type="time" name="time" value="{{ activity.time.strftime('%H:%M') if activity and activity.is_timed else '' }}"></label>
   <label>City / route tag <span class="optional-label">Optional</span><select name="city_tag"><option value="">Between cities / no tag</option>{% for city in day_city_lists[day.id] %}<option value="{{ city.name }}" {% if activity and activity.city_tag == city.name %}selected{% endif %}>{{ city.label or city.name }}</option>{% endfor %}</select></label>
-  <label>Place <input name="location" maxlength="200" value="{{ activity.location or '' if activity else '' }}" placeholder="Venue or stop"></label>
+  <label class="place-field">Place <span class="place-input-wrap"><input name="location" data-place-search autocomplete="off" maxlength="200" value="{{ activity.location or '' if activity else '' }}" placeholder="Search a venue, hotel, branch, or stop" data-day-cities="{{ day_city_lists[day.id]|tojson|forceescape }}" data-countries="{{ trip_countries|tojson|forceescape }}" data-country="{{ day.country }}" role="combobox" aria-autocomplete="list" aria-expanded="false"><button type="button" class="gps-button" data-use-current-location aria-label="Use my current location" title="Use my current location">📍</button></span><ul class="destination-results place-results" role="listbox" hidden></ul><small class="helper place-status" role="status">Type a place or use your current location.</small></label>
   <label>Expense category <select name="category">{% for category in activity_categories %}<option value="{{ category }}" {% if activity and activity.category == category %}selected{% elif not activity and item_category_defaults[selected_type] == category %}selected{% endif %}>{{ category }}</option>{% endfor %}</select></label>
   <label>Projected cost <span class="optional-label">Optional</span><input name="projected_amount" type="number" min="0" max="9999999999.99" step="0.01" value="{{ activity.projected_amount if activity and activity.projected_amount else '' }}" placeholder="0.00"></label>
-  <label>Currency <input name="projected_currency" value="{{ activity.projected_currency if activity else 'EUR' }}" pattern="[A-Za-z]{3}" maxlength="3"></label>
+  <label>Currency <select name="projected_currency" data-currency-select>{% for currency in currencies %}<option value="{{ currency.code }}" {% if (activity.projected_currency if activity else trip_currency) == currency.code %}selected{% endif %}>{{ currency.label }}</option>{% endfor %}</select></label>
+  <input type="hidden" name="latitude" value="{{ activity.latitude if activity and activity.latitude is not none else '' }}">
+  <input type="hidden" name="longitude" value="{{ activity.longitude if activity and activity.longitude is not none else '' }}">
   <label class="wide">Notes <span class="optional-label">Optional</span><textarea name="notes" rows="2">{{ activity.notes or '' if activity else '' }}</textarea></label>
 </div>
 <details class="more-details optional-details" {% if selected_type in ('accommodation', 'rental') %}open{% endif %}>
@@ -64,7 +66,7 @@
   <label>Title <input name="title" maxlength="200" value="{{ expense.title if expense else '' }}" required></label>
   <label>Date <input name="day_date" type="date" min="{{ trip.start_date }}" max="{{ trip.end_date }}" value="{{ expense.day_date if expense else day.date }}" required></label>
   <label>Amount <input name="amount" type="number" min="0.01" max="9999999999.99" step="0.01" value="{{ expense.amount if expense else '' }}" required></label>
-  <label>Currency <input name="currency" value="{{ expense.currency if expense else 'EUR' }}" pattern="[A-Za-z]{3}" maxlength="3" required></label>
+  <label>Currency <select name="currency" data-currency-select required>{% for currency in currencies %}<option value="{{ currency.code }}" {% if (expense.currency if expense else trip_currency) == currency.code %}selected{% endif %}>{{ currency.label }}</option>{% endfor %}</select></label>
   <label>Category <select name="category">{% for category in expense_categories %}<option {% if expense and expense.category == category %}selected{% endif %}>{{ category }}</option>{% endfor %}</select></label>
   <label>Paid by <input name="paid_by" maxlength="200" value="{{ expense.paid_by if expense else '' }}"></label>
 </div>
@@ -115,6 +117,8 @@
           <label>Start date <input type="date" name="start_date" required></label>
           <label>End date <input type="date" name="end_date" required></label>
         </div>
+        <label>Trip currency <select name="currency" data-trip-currency data-currency-select>{% for currency in currencies %}<option value="{{ currency.code }}" {% if currency.code == 'EUR' %}selected{% endif %}>{{ currency.label }}</option>{% endfor %}</select></label>
+        <input type="hidden" name="currency_manual" value="false" data-currency-manual>
         <div class="timezone-summary" aria-live="polite">
           <strong>Trip time zone</strong>
           <p data-timezone-summary>Choose a country to derive the IANA time zone automatically.</p>
@@ -166,11 +170,15 @@
       <button class="danger" type="submit" aria-label="Delete trip {{ trip.title }}">{{ icon('delete') }} Delete trip</button>
     </form>
   </section>
-  <details class="panel trip-country-edit"><summary>Edit trip countries</summary>
-    <p class="helper">Removing a country also removes its selected trip cities. Reassign any affected days before removing the country.</p>
-    <form action="/trips/{{ trip.id }}/countries" method="post" class="stack">
+  <details class="panel trip-country-edit"><summary>Edit trip destinations</summary>
+    <p class="helper">Removing a country also removes its trip cities and clears those cities from affected days.</p>
+    <form action="/trips/{{ trip.id }}/destinations" method="post" class="stack" data-edit-trip-destinations data-confirm="Save these destinations? Cities and day tags outside the selected countries will be removed.">
       {{ country_picker(trip_countries) }}
-      <button type="submit">Save countries</button>
+      {{ city_picker(trip_cities) }}
+      <label>Trip currency <select name="currency" data-trip-currency data-currency-select>{% for currency in currencies %}<option value="{{ currency.code }}" {% if trip.currency == currency.code %}selected{% endif %}>{{ currency.label }}</option>{% endfor %}</select></label>
+      <input type="hidden" name="currency_manual" value="{{ 'true' if trip.currency_customized else 'false' }}" data-currency-manual>
+      <div class="timezone-summary"><strong>Trip time zone</strong><p data-timezone-summary>{{ trip.timezone }}. Applicable zones: {{ trip.timezones_json|safe }}.</p></div>
+      <button type="submit">Save destinations</button>
     </form>
   </details>
   <div class="section-title"><div><p class="eyebrow">THE JOURNEY</p><h2>Day by day</h2></div><span>{{ trip.days|length }} days</span></div>
@@ -223,7 +231,8 @@
           {% if day.weather_summary and not day.weather_summary.startswith(('Demo:', 'Offline demo:', 'Forecast unavailable')) %}<p class="helper">Weather: <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a></p>{% endif %}
           {% for activity in day.activities %}
           {% set place = activity.address or (activity.enriched_address if activity.enrichment_source == 'OpenStreetMap' else '') or activity.location %}
-          <div class="detail-item"><strong>{{ activity.title }}</strong><p>{{ place or '—' }}</p>{% if activity.enriched_summary %}<p>{{ activity.enriched_summary }}</p>{% endif %}{% if activity.enrichment_hours %}<p><strong>Hours / notes:</strong> {{ activity.enrichment_hours }}</p>{% endif %}{% if place %}<a href="{{ navigation_url(place, 'google') }}" target="_blank" rel="noopener noreferrer">Google Maps ↗</a> <a href="{{ navigation_url(place, 'waze') }}" target="_blank" rel="noopener noreferrer">Waze ↗</a>{% endif %}{% if routes.get(activity.id) %}<p><strong>From previous stop:</strong> {{ routes[activity.id].origin }}</p><a href="{{ routes[activity.id].google }}" target="_blank" rel="noopener noreferrer">Google directions ↗</a> <a href="{{ routes[activity.id].waze }}" target="_blank" rel="noopener noreferrer">Waze directions ↗</a>{% endif %}</div>
+          {% set nav_place = ((activity.latitude|string) ~ ',' ~ (activity.longitude|string)) if activity.latitude is not none and activity.longitude is not none else place %}
+          <div class="detail-item"><strong>{{ activity.title }}</strong><p>{{ place or '—' }}</p>{% if activity.enriched_summary %}<p>{{ activity.enriched_summary }}</p>{% endif %}{% if activity.enrichment_hours %}<p><strong>Hours / notes:</strong> {{ activity.enrichment_hours }}</p>{% endif %}{% if nav_place %}<a href="{{ navigation_url(nav_place, 'google') }}" target="_blank" rel="noopener noreferrer">Google Maps ↗</a> <a href="{{ navigation_url(nav_place, 'waze') }}" target="_blank" rel="noopener noreferrer">Waze ↗</a>{% endif %}{% if routes.get(activity.id) %}<p><strong>From previous stop:</strong> {{ routes[activity.id].origin }}</p><a href="{{ routes[activity.id].google }}" target="_blank" rel="noopener noreferrer">Google directions ↗</a> <a href="{{ routes[activity.id].waze }}" target="_blank" rel="noopener noreferrer">Waze directions ↗</a>{% endif %}</div>
           {% else %}<p class="muted">—</p>{% endfor %}
         </div></details>
         <details><summary>Contacts</summary><div class="drawer-content">
