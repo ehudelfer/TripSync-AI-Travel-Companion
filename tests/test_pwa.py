@@ -41,7 +41,7 @@ def test_manifest_icons_and_service_worker_are_served():
         assert "javascript" in worker.headers["content-type"]
         assert worker.headers["service-worker-allowed"] == "/"
         assert worker.headers["cache-control"] == "no-cache"
-        assert 'tripsync-shell-v17' in worker.text
+        assert 'tripsync-shell-v18' in worker.text
         assert "/sample_data/sample_trip.json" in worker.text
         assert "registration.scope" in worker.text
         assert "await fetch(request)" in worker.text
@@ -133,6 +133,35 @@ def test_place_autocomplete_preserves_offline_free_text_and_queues_mutations():
     assert 'if (!navigator.onLine) return;' in local
     assert "tripsync-offline-mutations-v1" in local
     assert "localStorage" in cloud and "pendingTrips" in cloud
+
+
+def test_mobile_viewport_safe_areas_and_touch_ergonomics_are_present():
+    repository = Path(__file__).resolve().parent.parent
+    index = (repository / "index.html").read_text(encoding="utf-8")
+    template = (repository / "templates" / "index.html").read_text(encoding="utf-8")
+    css = (repository / "static" / "styles.css").read_text(encoding="utf-8")
+    local = (repository / "static" / "app.js").read_text(encoding="utf-8")
+    cloud = (repository / "static" / "cloud-app.js").read_text(encoding="utf-8")
+
+    for page in (index, template):
+        assert "viewport-fit=cover" in page
+    for rule in (
+        "env(safe-area-inset-top",
+        "env(safe-area-inset-bottom",
+        "overflow-x: hidden",
+        "overflow-x: clip",
+        "min-width: 0",
+        "overflow-wrap: anywhere",
+        "min-height: 44px",
+        "font-size: 16px",
+        "height: 260px",
+        "max-height: 240px",
+        "grid-template-columns: minmax(0, 1fr)",
+    ):
+        assert rule in css
+    assert 'window.addEventListener("resize"' in local
+    assert 'window.addEventListener("resize"' in cloud
+    assert "invalidateSize()" in local and "invalidateSize()" in cloud
 
 
 def test_gps_location_option_and_fallback_are_present_on_all_frontends():

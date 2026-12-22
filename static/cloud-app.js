@@ -564,6 +564,14 @@ root.addEventListener("toggle", (event) => {
   });
 }, true);
 
+let cloudRouteResizeFrame;
+window.addEventListener("resize", () => {
+  cancelAnimationFrame(cloudRouteResizeFrame);
+  cloudRouteResizeFrame = requestAnimationFrame(() => {
+    cloudRouteMaps.forEach((map) => map.invalidateSize());
+  });
+});
+
 function activityForm(trip, day, activity = null) {
   const value = activity || {};
   return `<form class="stack" data-activity-form data-day-id="${escapeHtml(day.id)}" data-activity-id="${escapeHtml(value.id || "")}">

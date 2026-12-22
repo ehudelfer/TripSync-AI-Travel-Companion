@@ -151,6 +151,14 @@ function initializeDailyRouteMaps() {
 }
 
 window.addEventListener("load", initializeDailyRouteMaps);
+let routeResizeFrame;
+window.addEventListener("resize", () => {
+  cancelAnimationFrame(routeResizeFrame);
+  routeResizeFrame = requestAnimationFrame(() => {
+    dailyRouteMaps.forEach(({ map }) => map.invalidateSize());
+  });
+});
+
 document.addEventListener("toggle", (event) => {
   if (!event.target.open) return;
   requestAnimationFrame(() => {
