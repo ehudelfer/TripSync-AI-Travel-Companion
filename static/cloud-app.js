@@ -283,6 +283,7 @@ function fullGoogleRouteUrl(stops) {
     origin: coordinates[0],
     destination: coordinates.at(-1),
     travelmode: "walking",
+    hl: "en",
   });
   if (coordinates.length > 2) params.set("waypoints", coordinates.slice(1, -1).join("|"));
   return `https://www.google.com/maps/dir/?${params}`;
@@ -502,9 +503,9 @@ function initializeCloudRouteMaps() {
     }
     const map = window.L.map(mapElement, { scrollWheelZoom: false });
     const points = stops.map((stop) => [Number(stop.lat), Number(stop.lon)]);
-    const tiles = window.L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    const tiles = window.L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
       maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      attribution: 'Tiles &copy; <a href="https://www.esri.com/">Esri</a> &mdash; Esri, HERE, Garmin, USGS, NGA, EPA, NPS',
     }).addTo(map);
     tiles.on("tileerror", () => {
       if (status) status.textContent = "Map tiles are unavailable. Follow the ordered route above or open Google Maps.";

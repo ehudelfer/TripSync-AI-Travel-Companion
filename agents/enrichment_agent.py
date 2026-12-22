@@ -65,7 +65,15 @@ def _nominatim_search(client: httpx.Client, query: str):
         try:
             response = client.get(
                 f"{base_url}/search",
-                params={"q": query, "format": "jsonv2", "addressdetails": 1, "extratags": 1, "limit": 1},
+                params={
+                    "q": query,
+                    "format": "jsonv2",
+                    "addressdetails": 1,
+                    "extratags": 1,
+                    "limit": 1,
+                    "accept-language": "en",
+                },
+                headers={"Accept-Language": "en"},
             )
             response.raise_for_status()
             payload = response.json()

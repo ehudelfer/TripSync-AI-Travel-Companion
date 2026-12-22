@@ -41,7 +41,7 @@ def test_manifest_icons_and_service_worker_are_served():
         assert "javascript" in worker.headers["content-type"]
         assert worker.headers["service-worker-allowed"] == "/"
         assert worker.headers["cache-control"] == "no-cache"
-        assert 'tripsync-shell-v16' in worker.text
+        assert 'tripsync-shell-v17' in worker.text
         assert "/sample_data/sample_trip.json" in worker.text
         assert "registration.scope" in worker.text
         assert "await fetch(request)" in worker.text
@@ -174,6 +174,28 @@ def test_daily_route_maps_are_present_on_local_and_static_frontends():
     assert "data-daily-route" in cloud
     assert "Add locations or GPS pins to see your daily route map." in template
     assert "Add locations or GPS pins to see your daily route map." in cloud
+
+
+def test_route_maps_force_english_tiles_geocoding_and_directions():
+    repository = Path(__file__).resolve().parent.parent
+    local = (repository / "static" / "app.js").read_text(encoding="utf-8")
+    cloud = (repository / "static" / "cloud-app.js").read_text(encoding="utf-8")
+    backend = (repository / "main.py").read_text(encoding="utf-8")
+    enrichment = (repository / "agents" / "enrichment_agent.py").read_text(
+        encoding="utf-8"
+    )
+
+    for script in (local, cloud):
+        assert "server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map" in script
+        assert "basemaps.cartocdn.com" not in script
+        assert "tile.openstreetmap.org" not in script
+        assert "Esri" in script and "HERE" in script
+    assert '"accept-language": "en"' in cloud
+    assert '"accept-language": "en"' in backend
+    assert '"accept-language": "en"' in enrichment
+    assert '"Accept-Language": "en"' in enrichment
+    assert "hl: \"en\"" in cloud
+    assert '"hl": "en"' in (repository / "travel_links.py").read_text(encoding="utf-8")
 
 
 def test_static_sample_uses_shared_japan_itinerary():

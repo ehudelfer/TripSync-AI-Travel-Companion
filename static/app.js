@@ -99,9 +99,9 @@ function initializeDailyRouteMaps() {
     }
     const map = window.L.map(mapElement, { scrollWheelZoom: false });
     const points = route.stops.map((stop) => [stop.lat, stop.lon]);
-    const tiles = window.L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    const tiles = window.L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
       maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      attribution: 'Tiles &copy; <a href="https://www.esri.com/">Esri</a> &mdash; Esri, HERE, Garmin, USGS, NGA, EPA, NPS',
     });
     let tileFailed = false;
     tiles.on("tileerror", () => {

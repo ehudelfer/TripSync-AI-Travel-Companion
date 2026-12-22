@@ -29,6 +29,7 @@ def route_directions_url(locations: list[str], travelmode: str = "walking") -> s
         "origin": locations[0],
         "destination": locations[-1],
         "travelmode": travelmode if travelmode in ("walking", "driving") else "walking",
+        "hl": "en",
     }
     if len(locations) > 2:
         params["waypoints"] = "|".join(locations[1:-1])

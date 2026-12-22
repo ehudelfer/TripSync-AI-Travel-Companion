@@ -416,6 +416,7 @@ def test_multi_stop_route_url_and_empty_or_single_route_handling():
     assert "destination=41.9060%2C12.5100" in url
     assert "waypoints=41.9022%2C12.5030" in url
     assert "travelmode=walking" in url
+    assert "hl=en" in url
 
 
 def test_daily_route_stops_are_chronological_with_manual_order_ties(client):
