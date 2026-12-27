@@ -41,7 +41,7 @@ def test_manifest_icons_and_service_worker_are_served():
         assert "javascript" in worker.headers["content-type"]
         assert worker.headers["service-worker-allowed"] == "/"
         assert worker.headers["cache-control"] == "no-cache"
-        assert 'tripsync-shell-v18' in worker.text
+        assert 'tripsync-shell-v19' in worker.text
         assert "/sample_data/sample_trip.json" in worker.text
         assert "registration.scope" in worker.text
         assert "await fetch(request)" in worker.text
@@ -85,6 +85,7 @@ def test_github_pages_app_and_firebase_modular_sdk_are_available():
     repository = Path(__file__).resolve().parent.parent
     page = (repository / "index.html").read_text(encoding="utf-8")
     script = (repository / "static" / "cloud-app.js").read_text(encoding="utf-8")
+    local = (repository / "static" / "app.js").read_text(encoding="utf-8")
     cloud_agent = (repository / "agents" / "cloud_agent.js").read_text(encoding="utf-8")
     shared = (repository / "static" / "shared.js").read_text(encoding="utf-8")
     config = (repository / "static" / "firebase-config.js").read_text(encoding="utf-8")
@@ -96,7 +97,7 @@ def test_github_pages_app_and_firebase_modular_sdk_are_available():
     assert 'static/cloud-app.js' in page and 'data-static-app' in page
     assert "firebasejs/10.14.1/firebase-app.js" in script
     assert "firebasejs/10.14.1/firebase-database.js" in script
-    for operation in ("ref", "onValue", "set", "push", "update", "remove"):
+    for operation in ("ref", "onValue", "set", "get", "update", "remove"):
         assert operation in script
     assert 'databaseURL: "https://tripsync-37cbe-default-rtdb.europe-west1.firebasedatabase.app"' in config
     assert 'importScripts("./static/service-worker.js")' in worker
@@ -115,10 +116,60 @@ def test_github_pages_app_and_firebase_modular_sdk_are_available():
     assert "/agents/cloud_agent.js" in worker_assets
     assert "shared.js" in worker_assets
     assert "validEmail" in shared and "parseEmails" in shared
+    for helper in (
+        "buildIcsCalendar",
+        "expenseTotalsByCategoryCurrency",
+        "totalsByCurrency",
+        "navigationLinks",
+        "directionsLinks",
+        "googleRouteUrl",
+    ):
+        assert helper in shared
+    assert "buildIcsCalendar" in script and "expenseTotalsByCategoryCurrency" in script
+    assert "navigationLinks" in local
     assert "emailDeliveryConfig" in config
     assert all(category in script for category in (
         "Food", "Transportation", "Accommodation", "Leisure", "Other"
     ))
+
+
+def test_firebase_rules_require_exact_capability_keys_and_deny_listing():
+    repository = Path(__file__).resolve().parent.parent
+    rules = (repository / "database.rules.json").read_text(encoding="utf-8")
+    cloud = (repository / "static" / "cloud-app.js").read_text(encoding="utf-8")
+
+    assert '"rules":' in rules
+    assert '".read": false' in rules and '".write": false' in rules
+    assert "$accessKey.matches" in rules
+    assert "newData.val() === $accessKey" in rules
+    assert 'ref(database, "trips")' not in cloud
+    assert 'ref(database, `trips/${' in cloud
+
+
+def test_readme_sections_and_security_warnings_are_structured():
+    repository = Path(__file__).resolve().parent.parent
+    readme = (repository / "README.md").read_text(encoding="utf-8")
+    stack = readme.split("### Technology stack", 1)[1]
+    parity = stack.split("### Local / GitHub Pages feature parity", 1)[0]
+
+    assert parity.lstrip().startswith("| Component | Technology | Purpose |")
+    assert readme.index("## Setup, running, and testing") < readme.index(
+        "## Behaviour reference"
+    )
+    assert readme.count("> [!WARNING]") >= 2
+    for warning in (
+        "no authentication",
+        "untrusted network",
+        "contain private trip data",
+        "Known limitations / failure modes",
+        "SMTP may partially accept",
+        "scheduler does not catch up",
+        "Cache is lost on restart",
+        "OpenStreetMap contributors",
+        "Nominatim usage policy",
+        "one request per second",
+    ):
+        assert warning in readme
 
 
 def test_place_autocomplete_preserves_offline_free_text_and_queues_mutations():
@@ -223,7 +274,7 @@ def test_route_maps_force_english_tiles_geocoding_and_directions():
     assert '"accept-language": "en"' in backend
     assert '"accept-language": "en"' in enrichment
     assert '"Accept-Language": "en"' in enrichment
-    assert "hl: \"en\"" in cloud
+    assert 'hl: "en"' in (repository / "static" / "shared.js").read_text(encoding="utf-8")
     assert '"hl": "en"' in (repository / "travel_links.py").read_text(encoding="utf-8")
 
 

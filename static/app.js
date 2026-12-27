@@ -24,7 +24,7 @@ async function loadFirebase() {
   return cloudStore;
 }
 
-const { normalizeEmail, validEmail } = TripSyncHelpers;
+const { navigationLinks, normalizeEmail, validEmail } = TripSyncHelpers;
 
 function cacheCloudTrips(trips) {
   try {
@@ -72,10 +72,16 @@ function cloudTripUrl(trip, staticMode = false) {
   }
   if (staticMode) {
     const url = new URL(window.location.href);
-    url.search = new URLSearchParams({ trip: String(trip.cloud_id || trip.id) });
+    url.search = new URLSearchParams({
+      trip_id: String(trip.trip_id || trip.id),
+      access: String(trip.access_key || trip.cloud_id || ""),
+    });
     return url.toString();
   }
-  return `${PUBLIC_APP_URL}?${new URLSearchParams({ trip: String(trip.cloud_id || trip.id) })}`;
+  return `${PUBLIC_APP_URL}?${new URLSearchParams({
+    trip_id: String(trip.trip_id || trip.id),
+    access: String(trip.access_key || trip.cloud_id || ""),
+  })}`;
 }
 
 const dailyRouteMaps = new Map();
@@ -125,7 +131,11 @@ function initializeDailyRouteMaps() {
       const place = document.createElement("p");
       place.textContent = stop.address || stop.location || "Pinned location";
       const links = document.createElement("p");
-      [["Google Maps ↗", stop.google_url], ["Waze ↗", stop.waze_url]].forEach(([label, href]) => {
+      const navigation = navigationLinks(`${stop.lat},${stop.lon}`);
+      [
+        ["Google Maps ↗", navigation.google || stop.google_url],
+        ["Waze ↗", navigation.waze || stop.waze_url],
+      ].forEach(([label, href]) => {
         const link = document.createElement("a");
         link.href = href;
         link.target = "_blank";
@@ -199,10 +209,12 @@ async function publishLocalTripToCloud() {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const trip = await response.json();
     const firebase = await loadFirebase();
-    await firebase.set(firebase.ref(firebase.database, `trips/${tripId}`), {
+    await firebase.set(firebase.ref(firebase.database, `trips/${trip.access_key}`), {
       ...trip,
       source: "local",
-      cloud_id: tripId,
+      trip_id: String(trip.id),
+      cloud_id: trip.access_key,
+      access_key: trip.access_key,
       dashboard_url: `${window.location.origin}/trips/${tripId}`,
       updatedAt: new Date().toISOString(),
     });
@@ -221,44 +233,9 @@ async function connectCloudTripList() {
     container.replaceChildren();
     cached.forEach((trip) => appendCloudTripCard(container, trip));
   }
-  try {
-    const firebase = await loadFirebase();
-    firebase.onValue(firebase.ref(firebase.database, "trips"), (snapshot) => {
-      const trips = cloudTripsFromSnapshot(snapshot);
-      cacheCloudTrips(trips);
-      if (container) {
-        container.replaceChildren();
-        trips.forEach((trip) => appendCloudTripCard(container, trip));
-      }
-      if (status) {
-        status.textContent = trips.length
-          ? `${trips.length} cloud trip${trips.length === 1 ? "" : "s"} available.`
-          : "Cloud sync is ready. New trips will be available on other devices.";
-      }
-    }, (error) => {
-      if (status) status.textContent = "Cloud sync is unavailable; local trips still work.";
-      console.warn("Firebase trip subscription failed", error);
-    });
-  } catch (error) {
-    if (status) status.textContent = "Cloud sync is unavailable; local trips still work.";
-    console.warn("Firebase could not initialize", error);
-  }
-}
-
-async function searchCloudTrips(email) {
-  const normalized = normalizeEmail(email);
-  try {
-    const firebase = await loadFirebase();
-    const snapshot = await firebase.get(firebase.ref(firebase.database, "trips"));
-    return cloudTripsFromSnapshot(snapshot).filter(
-      (trip) => participantEmails(trip).includes(normalized)
-    );
-  } catch (error) {
-    console.warn("Cloud trip lookup unavailable", error);
-    return readCachedCloudTrips().filter(
-      (trip) => participantEmails(trip).includes(normalized)
-    );
-  }
+  if (status) status.textContent = cached.length
+    ? `${cached.length} private cloud trip${cached.length === 1 ? "" : "s"} saved on this device.`
+    : "Private cloud trips open by capability link; Firebase does not list them publicly.";
 }
 
 function updateOfflineState() {
@@ -299,23 +276,13 @@ if (tripLookupForm) {
         body: new FormData(tripLookupForm),
         headers: { Accept: "application/json" },
       });
-      const cloudPromise = searchCloudTrips(tripLookupForm.elements.email.value);
       const response = await responsePromise;
       const payload = await response.json();
       if (!response.ok) {
         const error = payload.errors?.find((item) => item.field === "email");
         throw new Error(error?.message || payload.detail || "Could not find trips. Try again.");
       }
-      const cloudTrips = await cloudPromise;
       const combined = [...payload.trips];
-      cloudTrips.forEach((trip) => {
-        if (!combined.some((item) => String(item.id) === String(trip.id))) {
-          combined.push({
-            ...trip,
-            url: cloudTripUrl(trip),
-          });
-        }
-      });
       if (!combined.length) {
         status.textContent = "No trips found for this email address.";
         return;
@@ -424,6 +391,7 @@ async function initializeStaticCloudApp() {
   const list = appRoot.querySelector("[data-static-trip-list]");
   const lookup = appRoot.querySelector("[data-static-lookup]");
   const details = appRoot.querySelector("[data-static-trip-details]");
+  if (!form || !list || !lookup || !details) return;
   let allTrips = readCachedCloudTrips();
   let selectedId = new URL(window.location.href).searchParams.get("trip");
 

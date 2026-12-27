@@ -1,6 +1,7 @@
 import json
 import logging
 import math
+import os
 import re
 from collections import defaultdict
 from contextlib import asynccontextmanager
@@ -8,11 +9,12 @@ from datetime import date, time, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Literal, Optional
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 import httpx
 import pycountry
 from dotenv import load_dotenv
 from email_validator import EmailNotValidError
+from pydantic import BaseModel, ConfigDict, Field
 from fastapi import BackgroundTasks, Body, Depends, FastAPI, Form, HTTPException, Query, Request
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -561,6 +563,46 @@ def trip_lookup_response(value: str, db: Session):
     }
 
 
+class TripConfirmationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    trip_id: str = Field(min_length=1, max_length=128)
+    access_key: str = Field(pattern=r"^[0-9a-f]{32}$")
+    title: str = Field(default="TripSync trip", max_length=200)
+    destination: str = Field(default="", max_length=200)
+    countries: list[str] = Field(default_factory=list)
+    cities: list[dict] = Field(default_factory=list)
+    start_date: date
+    end_date: date
+    timezone: str = Field(default="Etc/UTC", max_length=100)
+    timezones: list[str] = Field(default_factory=list)
+    currency: str = Field(default="EUR", pattern=r"^[A-Z]{3}$")
+    recipients: list[str] = Field(min_length=1)
+
+
+def derive_dashboard_url(
+    request: Request, trip_id: str, access_key: str
+) -> str:
+    configured_base = os.getenv("TRIPSYNC_DASHBOARD_BASE_URL", "").strip()
+    if configured_base:
+        parsed = urlsplit(configured_base)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise RuntimeError("TRIPSYNC_DASHBOARD_BASE_URL must be an absolute HTTP(S) URL")
+        query = parse_qsl(parsed.query, keep_blank_values=True)
+        query = [
+            item for item in query
+            if item[0] not in {"trip", "trip_id", "access", "access_key"}
+        ]
+        query.extend([("trip_id", trip_id), ("access", access_key)])
+        return urlunsplit((
+            parsed.scheme, parsed.netloc, parsed.path or "/", urlencode(query), ""
+        ))
+    return (
+        f"{str(request.base_url).rstrip('/')}/trips/{quote(trip_id, safe='')}"
+        f"?access={quote(access_key, safe='')}"
+    )
+
+
 @app.post("/trips/lookup")
 def lookup_trips_by_email(
     email: str = Form(...),
@@ -578,40 +620,33 @@ def api_lookup_trips_by_email(
 
 
 @app.post("/api/trips/send-confirmation")
-def api_send_trip_confirmation(payload: dict = Body(...)):
-    raw_recipients = payload.get("recipients")
-    if not isinstance(raw_recipients, list) or not raw_recipients:
-        raise HTTPException(status_code=422, detail={
-            "field": "recipients",
-            "message": "At least one participant email is required",
-        })
+def api_send_trip_confirmation(
+    request: Request,
+    payload: TripConfirmationRequest = Body(...),
+):
     try:
-        recipients = normalize_recipients(raw_recipients)
+        recipients = normalize_recipients(payload.recipients)
     except EmailNotValidError as exc:
         raise HTTPException(status_code=422, detail={
             "field": "recipients",
             "message": "Enter valid participant email addresses",
         }) from exc
-    try:
-        start_date_value = date.fromisoformat(str(payload.get("start_date", "")))
-        end_date_value = date.fromisoformat(str(payload.get("end_date", "")))
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail="Valid trip dates are required") from exc
+    if payload.end_date < payload.start_date:
+        raise HTTPException(status_code=422, detail="End date must be on or after start date")
     trip = Trip(
-        id=payload.get("id"),
-        title=" ".join(str(payload.get("title", "TripSync trip")).split())[:200],
-        destination=str(payload.get("destination", ""))[:200],
-        countries_json=json.dumps(payload.get("countries", [])),
-        cities_json=json.dumps(payload.get("cities", [])),
-        timezones_json=json.dumps(payload.get("timezones", [])),
-        start_date=start_date_value,
-        end_date=end_date_value,
-        timezone=str(payload.get("timezone") or "Etc/UTC"),
+        id=None,
+        access_key=payload.access_key,
+        title=" ".join(payload.title.split()),
+        destination=payload.destination,
+        countries_json=json.dumps(payload.countries),
+        cities_json=json.dumps(payload.cities),
+        timezones_json=json.dumps(payload.timezones),
+        start_date=payload.start_date,
+        end_date=payload.end_date,
+        timezone=payload.timezone,
         participants_json=json.dumps(recipients),
     )
-    dashboard_url = str(payload.get("dashboard_url") or "").strip()
-    if not dashboard_url.startswith(("http://", "https://")):
-        raise HTTPException(status_code=422, detail="A valid dashboard URL is required")
+    dashboard_url = derive_dashboard_url(request, payload.trip_id, payload.access_key)
     try:
         status = deliver_trip_created(trip, dashboard_url, recipients=recipients)
         logger.info(
@@ -697,7 +732,8 @@ def itinerary_api(trip_id: int, response: Response, db: Session = Depends(get_db
             "destination_brief": day.destination_brief, "activities": activities,
         })
     return {
-        "id": trip.id, "title": trip.title, "destination": trip.destination,
+        "id": trip.id, "access_key": trip.access_key,
+        "title": trip.title, "destination": trip.destination,
         "countries": json.loads(trip.countries_json), "cities": json.loads(trip.cities_json or "[]"),
         "currency": trip.currency, "currency_customized": trip.currency_customized,
         "start_date": trip.start_date,

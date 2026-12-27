@@ -1,9 +1,18 @@
 import { initializeApp, getApp, getApps } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
-import { getDatabase, ref, onValue, set, push, update, remove, get } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+import { getDatabase, ref, onValue, set, update, remove, get } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 import { emailDeliveryConfig, firebaseConfig } from "./firebase-config.js";
 import { refreshTripAgentData } from "../agents/cloud_agent.js";
 
-const { parseEmails, validEmail } = TripSyncHelpers;
+const {
+  buildIcsCalendar,
+  directionsLinks,
+  expenseTotalsByCategoryCurrency,
+  googleRouteUrl,
+  navigationLinks,
+  parseEmails,
+  totalsByCurrency,
+  validEmail,
+} = TripSyncHelpers;
 
 const CACHE_KEY = "tripsync-cloud-snapshots-v2";
 const PENDING_KEY = "tripsync-cloud-pending-v1";
@@ -77,8 +86,8 @@ let countries = ISO_COUNTRY_CODES.map((code) => {
   };
 });
 let allTrips = readCache();
-let selectedTripId = new URL(location.href).searchParams.get("trip");
-let lookupMode = false;
+let selectedTripId = new URL(location.href).searchParams.get("access")
+  || new URL(location.href).searchParams.get("trip");
 let firebaseReady = false;
 let lastStaticSave = Promise.resolve();
 let emailDeliveryMessage = "";
@@ -91,6 +100,15 @@ function escapeHtml(value) {
 
 function id() {
   return globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function createAccessKey() {
+  const bytes = new Uint8Array(16);
+  if (!globalThis.crypto?.getRandomValues) {
+    throw new Error("Secure browser randomness is unavailable");
+  }
+  globalThis.crypto.getRandomValues(bytes);
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function normalized(value) {
@@ -115,7 +133,11 @@ function defaultTripCurrency(raw) {
 }
 
 function tripId(trip) {
-  return String(trip.cloud_id || trip.id || "");
+  return String(trip.access_key || trip.cloud_id || "");
+}
+
+function applicationTripId(trip) {
+  return String(trip.id || "");
 }
 
 function readJson(key, fallback) {
@@ -162,8 +184,10 @@ function queueTrip(trip) {
 
 function normalizeTrip(raw) {
   const trip = structuredClone(raw || {});
-  trip.id = trip.id || trip.cloud_id || id();
-  trip.cloud_id = trip.cloud_id || String(trip.id);
+  trip.access_key = String(trip.access_key || trip.cloud_id || createAccessKey());
+  trip.id = String(trip.id || trip.trip_id || id());
+  trip.trip_id = trip.id;
+  trip.cloud_id = trip.access_key;
   trip.title = String(trip.title || "Untitled trip");
   trip.countries = Array.isArray(trip.countries) ? trip.countries : [];
   trip.currency = defaultTripCurrency(trip);
@@ -247,9 +271,11 @@ function showToast(message) {
 }
 
 function tripUrl(key) {
+  const trip = allTrips.find((item) => tripId(item) === String(key));
   const url = new URL(location.href);
   url.search = "";
-  url.searchParams.set("trip", key);
+  if (trip) url.searchParams.set("trip_id", applicationTripId(trip));
+  url.searchParams.set("access", key);
   return url.toString();
 }
 
@@ -276,17 +302,7 @@ function chronologicalRouteStops(activities) {
 }
 
 function fullGoogleRouteUrl(stops) {
-  if (stops.length < 2) return "";
-  const coordinates = stops.map((stop) => `${stop.lat},${stop.lon}`);
-  const params = new URLSearchParams({
-    api: "1",
-    origin: coordinates[0],
-    destination: coordinates.at(-1),
-    travelmode: "walking",
-    hl: "en",
-  });
-  if (coordinates.length > 2) params.set("waypoints", coordinates.slice(1, -1).join("|"));
-  return `https://www.google.com/maps/dir/?${params}`;
+  return googleRouteUrl(stops.map((stop) => `${stop.lat},${stop.lon}`));
 }
 
 function expenseCategoryOptions(selected = "Food") {
@@ -364,13 +380,13 @@ function renderHome() {
       </div>
       <div class="panel">
         <p class="eyebrow">READY WHEN YOU ARE</p><h2>Your shared trips</h2>
-        <div data-static-trip-list>${allTrips.length ? "" : '<p class="muted">No trips yet. Create one above or find one by email.</p>'}</div>
+        <div data-static-trip-list>${allTrips.length ? "" : '<p class="muted">No trips saved on this device yet. Open a private access link to add one.</p>'}</div>
       </div>
     </section>
     <section class="panel trip-lookup-panel">
-      <div><p class="eyebrow">PICK UP WHERE YOU LEFT OFF</p><h2>Find / Load My Trip by Email</h2>
-        <p class="muted">Use the same participant email on another device.</p>
-        <form data-trip-lookup><label>Participant email<div class="lookup-controls"><input name="email" type="email" autocomplete="email" placeholder="you@example.com" required><button type="submit">Find my trips</button></div></label></form>
+      <div><p class="eyebrow">PICK UP WHERE YOU LEFT OFF</p><h2>Open a Trip by Access Key</h2>
+        <p class="muted">Use the private access key from the trip's confirmation email or saved link.</p>
+        <form data-trip-lookup><label>Private access key<div class="lookup-controls"><input name="access_key" inputmode="text" autocomplete="off" pattern="[0-9a-f]{32}" maxlength="32" placeholder="32-character access key" required><button type="submit">Open trip</button></div></label></form>
         <p class="lookup-status" data-lookup-status role="status"></p>
       </div>
       <div class="lookup-results" data-lookup-results></div>
@@ -425,7 +441,7 @@ function renderDay(trip, day, index) {
   const routeStops = chronologicalRouteStops(activities);
   const googleRouteUrl = fullGoogleRouteUrl(routeStops);
   const dayExpenses = (trip.expenses || []).filter((expense) => expense.day_date === day.date);
-  const dailyTotals = totals(dayExpenses, "currency");
+  const dailyTotals = totalsByCurrency(dayExpenses);
   const projected = activities.filter((item) => Number(item.projected_amount) > 0);
   return `
     <article class="day-card" data-day-id="${escapeHtml(day.id)}">
@@ -524,20 +540,17 @@ function initializeCloudRouteMaps() {
       heading.textContent = `${index + 1}. ${stop.is_timed === false ? "Any time" : stop.time || "Any time"} · ${stop.title}`;
       const detail = document.createElement("p");
       detail.textContent = stop.address || stop.location || "Pinned location";
-      const links = document.createElement("p");
-      const location = `${stop.lat},${stop.lon}`;
-      [
-        ["Google Maps ↗", `https://www.google.com/maps/search/?${new URLSearchParams({ api: "1", query: location })}`],
-        ["Waze ↗", `https://waze.com/ul?${new URLSearchParams({ q: location, navigate: "yes" })}`],
-      ].forEach(([label, href]) => {
+      const popupLinks = document.createElement("p");
+      const navigation = navigationLinks(`${stop.lat},${stop.lon}`);
+      [["Google Maps ↗", navigation.google], ["Waze ↗", navigation.waze]].forEach(([label, href]) => {
         const link = document.createElement("a");
         link.href = href;
         link.target = "_blank";
         link.rel = "noopener noreferrer";
         link.textContent = label;
-        links.append(link);
+        popupLinks.append(link);
       });
-      popup.append(heading, detail, links);
+      popup.append(heading, detail, popupLinks);
       marker.bindPopup(popup);
     });
     if (points.length > 1) {
@@ -635,20 +648,12 @@ function tripDestinationFields(trip) {
     <p class="helper">Removing a country removes cities that no longer belong to the trip. Time zones are recalculated on save.</p>`;
 }
 
-function totals(items, key) {
-  return items.reduce((result, item) => {
-    const currency = normalizeCurrency(item[key]);
-    result[currency] = (result[currency] || 0) + Number(item.amount || 0);
-    return result;
-  }, {});
-}
-
 function renderBreakdown(trip) {
-  const rows = [];
-  EXPENSE_CATEGORIES.forEach((category) => {
-    const values = totals(trip.expenses.filter((expense) => expense.category === category), "currency");
-    Object.entries(values).forEach(([currency, amount]) => rows.push({ category, currency, amount }));
-  });
+  const categoryOrder = new Map(EXPENSE_CATEGORIES.map((category, index) => [category, index]));
+  const rows = expenseTotalsByCategoryCurrency(trip.expenses).sort((left, right) => (
+    (categoryOrder.get(left.category) ?? EXPENSE_CATEGORIES.length) - (categoryOrder.get(right.category) ?? EXPENSE_CATEGORIES.length)
+    || left.currency.localeCompare(right.currency)
+  ));
   const projected = {};
   trip.days.flatMap((day) => day.activities).forEach((item) => {
     const key = `${item.item_type}|${item.projected_currency}`;
@@ -677,11 +682,11 @@ function renderRoutes(day, activities) {
     const place = activity.address || activity.location || activity.title;
     const navigationPlace = activity.lat != null && activity.lon != null
       ? `${activity.lat},${activity.lon}` : place;
-    const google = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(navigationPlace)}`;
-    const waze = `https://waze.com/ul?q=${encodeURIComponent(navigationPlace)}`;
-    const directions = previous ? `<p><strong>From previous stop:</strong> ${escapeHtml(previous.label)}</p><a href="https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(previous.place)}&destination=${encodeURIComponent(navigationPlace)}" target="_blank" rel="noopener">Google directions ↗</a><a href="https://waze.com/ul?navigate=yes&from=${encodeURIComponent(previous.place)}&to=${encodeURIComponent(navigationPlace)}" target="_blank" rel="noopener">Waze directions ↗</a>` : "";
+    const links = navigationLinks(navigationPlace);
+    const routeLinks = previous ? directionsLinks(previous.place, navigationPlace) : null;
+    const directions = routeLinks ? `<p><strong>From previous stop:</strong> ${escapeHtml(previous.label)}</p><a href="${escapeHtml(routeLinks.google)}" target="_blank" rel="noopener">Google directions ↗</a><a href="${escapeHtml(routeLinks.waze)}" target="_blank" rel="noopener">Waze directions ↗</a>` : "";
     previous = { place: navigationPlace, label: place };
-    return `<div class="detail-item"><strong>${escapeHtml(activity.title)}</strong><p>${escapeHtml(place)}</p><a href="${google}" target="_blank" rel="noopener">Google Maps ↗</a> <a href="${waze}" target="_blank" rel="noopener">Waze ↗</a>${directions}</div>`;
+    return `<div class="detail-item"><strong>${escapeHtml(activity.title)}</strong><p>${escapeHtml(place)}</p><a href="${escapeHtml(links.google)}" target="_blank" rel="noopener">Google Maps ↗</a> <a href="${escapeHtml(links.waze)}" target="_blank" rel="noopener">Waze ↗</a>${directions}</div>`;
   }).join("") || '<p class="muted">Add itinerary items to build navigation links.</p>';
 }
 
@@ -874,13 +879,15 @@ function wireTripCreator() {
     if (!state.selectedCountries.length || !state.selectedCities.length) return showToast("Select at least one country and city.");
     if (!participants.length || participants.some((email) => !validEmail(email))) return showToast("Enter valid participant email addresses.");
     if (end < start || ((new Date(end) - new Date(start)) / 86400000) > 365) return showToast("Trip dates must cover 1 to 366 days.");
-    const tripRef = push(ref(database, "trips"));
+    const accessKey = createAccessKey();
+    const tripKey = id();
     const timezones = destinationTimezones(state);
     const days = makeDays(start, end).map((day) => ({
       ...day, city: state.selectedCities[0].name, cities: [state.selectedCities[0]], country: state.selectedCities[0].country,
     }));
     const trip = normalizeTrip({
-      id: tripRef.key, cloud_id: tripRef.key, title: String(values.get("title")).trim(),
+      id: tripKey, trip_id: tripKey, access_key: accessKey, cloud_id: accessKey,
+      title: String(values.get("title")).trim(),
       destination: state.selectedCities.map((city) => city.name).join(" · "), countries: state.selectedCountries.map((country) => country.name),
       currency: normalizeCurrency(values.get("currency"), state.selectedCountries[0].currency),
       currency_customized: state.currencyManual,
@@ -963,16 +970,7 @@ function setStaticStatus(message) {
 }
 
 function exportCalendar(trip) {
-  const stamp = (value) => new Date(value).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
-  const escapeIcs = (value) => String(value || "").replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/,/g, "\\,").replace(/;/g, "\\;");
-  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//TripSync//Cloud Itinerary//EN", "CALSCALE:GREGORIAN", `X-WR-CALNAME:${escapeIcs(trip.title)}`];
-  trip.days.forEach((day) => day.activities.forEach((activity) => {
-    const allDay = !activity.time || activity.is_timed === false;
-    const start = allDay ? `${day.date.replace(/-/g, "")}` : `${day.date.replace(/-/g, "")}T${activity.time.replace(":", "")}00`;
-    lines.push("BEGIN:VEVENT", `UID:${activity.id || id()}@tripsync.local`, `DTSTAMP:${stamp(new Date())}`, `${allDay ? "DTSTART;VALUE=DATE" : "DTSTART"}:${start}`, `SUMMARY:${escapeIcs(activity.title)}`, `LOCATION:${escapeIcs(activity.address || activity.location || "")}`, `DESCRIPTION:${escapeIcs(activity.notes || "")}`, "END:VEVENT");
-  }));
-  lines.push("END:VCALENDAR");
-  const blob = new Blob([lines.join("\r\n")], { type: "text/calendar;charset=utf-8" });
+  const blob = new Blob([buildIcsCalendar(trip)], { type: "text/calendar;charset=utf-8" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
   link.download = `tripsync-trip-${tripId(trip)}.ics`;
@@ -982,7 +980,8 @@ function exportCalendar(trip) {
 
 function confirmationPayload(trip) {
   return {
-    id: tripId(trip),
+    trip_id: applicationTripId(trip),
+    access_key: tripId(trip),
     title: trip.title,
     destination: trip.destination,
     countries: trip.countries,
@@ -993,7 +992,6 @@ function confirmationPayload(trip) {
     timezones: trip.timezones,
     currency: trip.currency,
     recipients: trip.participants,
-    dashboard_url: tripUrl(tripId(trip)),
   };
 }
 
@@ -1074,10 +1072,28 @@ root.addEventListener("submit", async (event) => {
   const form = event.target;
   if (form.matches("[data-trip-lookup]")) {
     event.preventDefault();
-    const email = normalized(new FormData(form).get("email"));
-    const matches = allTrips.filter((trip) => trip.participants.some((participant) => normalized(participant) === email));
-    root.querySelector("[data-lookup-status]").textContent = matches.length ? `${matches.length} trip${matches.length === 1 ? "" : "s"} found.` : "No trips found for this email address.";
-    root.querySelector("[data-lookup-results]").innerHTML = matches.map((trip) => `<article class="lookup-result"><h3>${escapeHtml(trip.title)}</h3><p>${escapeHtml(trip.countries.join(" · "))} — ${escapeHtml(trip.destination)}</p><p>${escapeHtml(trip.start_date)} – ${escapeHtml(trip.end_date)}</p><a href="${escapeHtml(tripUrl(tripId(trip)))}">Open trip dashboard ↗</a></article>`).join("");
+    const accessKey = String(new FormData(form).get("access_key") || "").trim();
+    if (!/^[0-9a-f]{32}$/.test(accessKey)) {
+      root.querySelector("[data-lookup-status]").textContent = "Enter a valid 32-character access key.";
+      return;
+    }
+    try {
+      const snapshot = await get(ref(database, `trips/${accessKey}`));
+      const value = snapshot.val();
+      if (!value) {
+        root.querySelector("[data-lookup-status]").textContent = "No trip was found for this access key.";
+        root.querySelector("[data-lookup-results]").innerHTML = "";
+        return;
+      }
+      const trip = normalizeTrip({ ...value, access_key: accessKey, cloud_id: accessKey });
+      mergeCache(trip);
+      root.querySelector("[data-lookup-status]").textContent = "Trip access key verified.";
+      root.querySelector("[data-lookup-results]").innerHTML = `<article class="lookup-result"><h3>${escapeHtml(trip.title)}</h3><p>${escapeHtml(trip.countries.join(" · "))} — ${escapeHtml(trip.destination)}</p><p>${escapeHtml(trip.start_date)} – ${escapeHtml(trip.end_date)}</p><a href="${escapeHtml(tripUrl(tripId(trip)))}">Open trip dashboard ↗</a></article>`;
+    } catch (error) {
+      console.warn("Firebase capability-key lookup failed", error);
+      root.querySelector("[data-lookup-status]").textContent = "No trip was found for this access key.";
+      root.querySelector("[data-lookup-results]").innerHTML = "";
+    }
     return;
   }
   const trip = selectedTrip();
@@ -1362,7 +1378,8 @@ function wirePlaceAutocompletes() {
 
 root.addEventListener("click", async (event) => {
   if (event.target.closest("[data-load-sample]")) {
-    const tripRef = push(ref(database, "trips"));
+    const accessKey = createAccessKey();
+    const tripKey = id();
     let sample;
     try {
       const response = await fetch("./sample_data/sample_trip.json", { cache: "no-cache" });
@@ -1375,8 +1392,10 @@ root.addEventListener("click", async (event) => {
     }
     const trip = normalizeTrip({
       ...sample,
-      id: tripRef.key,
-      cloud_id: tripRef.key,
+      id: tripKey,
+      trip_id: tripKey,
+      access_key: accessKey,
+      cloud_id: accessKey,
       source: "github-pages",
       updatedAt: new Date().toISOString(),
     });
@@ -1440,13 +1459,13 @@ function renderCurrent() {
   const trip = selectedTrip();
   if (trip) renderDashboard(trip);
   else {
-    selectedTripId = null;
     renderHome();
   }
 }
 
 window.addEventListener("popstate", () => {
-  selectedTripId = new URL(location.href).searchParams.get("trip");
+  selectedTripId = new URL(location.href).searchParams.get("access")
+    || new URL(location.href).searchParams.get("trip");
   renderCurrent();
 });
 window.addEventListener("online", async () => {
@@ -1467,22 +1486,31 @@ async function start() {
   await loadCountries();
   renderCurrent();
   setConnectivity();
-  onValue(ref(database, "trips"), (snapshot) => {
-    const pending = pendingTrips();
-    const remote = Object.entries(snapshot.val() || {}).map(([key, value]) => normalizeTrip({ ...value, id: key, cloud_id: key }));
-    allTrips = remote.map((trip) => pending[tripId(trip)] || trip).concat(
-      Object.values(pending).filter((trip) => !remote.some((remoteTrip) => tripId(remoteTrip) === tripId(trip)) && !trip.deleted)
-    );
-    writeJson(CACHE_KEY, allTrips);
+  if (selectedTripId) {
+    onValue(ref(database, `trips/${selectedTripId}`), (snapshot) => {
+      const value = snapshot.val();
+      if (value) {
+        const pending = pendingTrips();
+        const remote = normalizeTrip({
+          ...value,
+          access_key: selectedTripId,
+          cloud_id: selectedTripId,
+        });
+        mergeCache(pending[tripId(remote)] || remote);
+      }
+      firebaseReady = true;
+      renderCurrent();
+      updateSyncStatus();
+    }, (error) => {
+      firebaseReady = false;
+      setStaticStatus("Firebase unavailable; using the latest local cache.");
+      updateSyncStatus();
+      console.warn("Firebase capability-key subscription failed", error);
+    });
+  } else {
     firebaseReady = true;
-    renderCurrent();
     updateSyncStatus();
-  }, (error) => {
-    firebaseReady = false;
-    setStaticStatus("Firebase unavailable; using the latest local cache.");
-    updateSyncStatus();
-    console.warn("Firebase subscription failed", error);
-  });
+  }
   if (navigator.onLine) await flushPending();
   root.setAttribute("aria-busy", "false");
 }

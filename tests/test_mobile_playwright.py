@@ -134,7 +134,13 @@ def test_local_mobile_home_and_dashboard(browser_pages):
 def test_cloud_mobile_home_and_dashboard(browser_pages):
     _local_url, cloud_url = browser_pages
     sample = json.loads((ROOT / "sample_data" / "sample_trip.json").read_text(encoding="utf-8"))
-    sample.update(id="mobile-audit", cloud_id="mobile-audit")
+    access_key = "ab" * 16
+    sample.update(
+        id="mobile-trip",
+        trip_id="mobile-trip",
+        cloud_id=access_key,
+        access_key=access_key,
+    )
     firebase_app = """
         export function getApps() { return [{}]; }
         export function getApp() { return {}; }
@@ -143,19 +149,21 @@ def test_cloud_mobile_home_and_dashboard(browser_pages):
     firebase_database = """
         export function getDatabase() { return {}; }
         export function ref(_database, path) { return path; }
-        export function onValue(_reference, callback) {
-          callback({ val: () => globalThis.__TRIPSYNC_FIREBASE__ || {} });
+        export function onValue(reference, callback) {
+          const key = reference.split("/").pop();
+          callback({ val: () => (globalThis.__TRIPSYNC_FIREBASE__ || {})[key] || null });
           return () => {};
         }
-        export async function get(_reference) {
-          return { val: () => globalThis.__TRIPSYNC_FIREBASE__ || {} };
+        export async function get(reference) {
+          const key = reference.split("/").pop();
+          return { val: () => (globalThis.__TRIPSYNC_FIREBASE__ || {})[key] || null };
         }
         export async function set() {}
         export function push(_reference) { return { key: "new-mobile-trip" }; }
         export async function update() {}
         export async function remove() {}
     """
-    fixture = {"mobile-audit": sample}
+    fixture = {access_key: sample}
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
@@ -180,9 +188,67 @@ def test_cloud_mobile_home_and_dashboard(browser_pages):
         assert_home_controls(page)
 
         page.goto(
-            f"{cloud_url}/index.html?trip=mobile-audit",
+            f"{cloud_url}/index.html?access={access_key}",
             wait_until="domcontentloaded",
         )
         page.wait_for_selector("[data-trip-dashboard]")
         assert_dashboard_controls(page)
         browser.close()
+
+
+def test_shared_helpers_produce_calendar_totals_and_navigation_links():
+    shared = (ROOT / "static" / "shared.js").read_text(encoding="utf-8")
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.add_script_tag(content=shared)
+        result = page.evaluate(
+            """() => {
+              const helpers = globalThis.TripSyncHelpers;
+              const totals = helpers.expenseTotalsByCategoryCurrency([
+                { category: "Food", currency: "eur", amount: "12.50" },
+                { category: "Food", currency: "EUR", amount: 2.5 },
+                { category: "Leisure", currency: "USD", amount: "8" },
+              ]);
+              const calendar = helpers.buildIcsCalendar({
+                id: "trip-1",
+                title: "Dinner, train; details",
+                days: [{
+                  date: "2027-06-01",
+                  activities: [
+                    { id: "timed", title: "Train", time: "09:30", location: "Station" },
+                    { id: "all-day", title: "Walk", is_timed: false, notes: "a,b" },
+                  ],
+                }],
+              }, { timestamp: "2026-12-27T09:42:01Z" });
+              return {
+                totals,
+                currencyTotals: helpers.totalsByCurrency([
+                  { currency: "EUR", amount: 3 },
+                  { currency: "USD", amount: 4 },
+                  { currency: "EUR", amount: 2 },
+                ]),
+                navigation: helpers.navigationLinks("Rome, Italy"),
+                directions: helpers.directionsLinks("Rome", "Paris"),
+                route: helpers.googleRouteUrl(["Rome", "Milan", "Paris"]),
+                calendar,
+              };
+            }"""
+        )
+        browser.close()
+
+    assert result["totals"] == [
+        {"category": "Food", "currency": "EUR", "amount": 15},
+        {"category": "Leisure", "currency": "USD", "amount": 8},
+    ]
+    assert result["currencyTotals"] == {"EUR": 5, "USD": 4}
+    assert "query=Rome%2C+Italy" in result["navigation"]["google"]
+    assert "navigate=yes" in result["navigation"]["waze"]
+    assert "origin=Rome" in result["directions"]["google"]
+    assert "from=Rome" in result["directions"]["waze"]
+    assert "waypoints=Milan" in result["route"]
+    assert "X-WR-CALNAME:Dinner\\, train\\; details" in result["calendar"]
+    assert "DTSTART:20270601T093000" in result["calendar"]
+    assert "DTSTART;VALUE=DATE:20270601" in result["calendar"]
+    assert "DESCRIPTION:a\\,b" in result["calendar"]

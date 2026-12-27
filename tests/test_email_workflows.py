@@ -70,7 +70,10 @@ def test_trip_creation_generates_confirmation_preview_without_blocking_redirect(
     assert "Traveler@example.com" in preview
     assert "http://testserver/trips/1" in preview
     with sessions() as session:
-        assert session.scalar(select(Trip)).id == 1
+        trip = session.scalar(select(Trip))
+        assert trip.id == 1
+        assert len(trip.access_key) == 32
+        assert trip.access_key in preview
 
 
 def test_smtp_failure_is_logged_but_trip_creation_still_redirects(
@@ -176,18 +179,25 @@ def test_lookup_matches_trimmed_email_case_insensitively_and_returns_multiple_tr
     assert payload["trips"][0]["cities"][0]["name"] == "Rome"
 
 
-def test_static_confirmation_api_dispatches_parsed_recipients(
+def test_static_confirmation_api_derives_dashboard_url_and_dispatches_recipients(
     email_app, monkeypatch
 ):
     client, _sessions, _tmp_path = email_app
+    access_key = "a1" * 16
     calls = []
+    monkeypatch.setenv(
+        "TRIPSYNC_DASHBOARD_BASE_URL",
+        "https://ehudelfer.github.io/TripSync-AI-Travel-Companion/",
+    )
 
     def fake_delivery(trip, dashboard_url, recipients):
         calls.append((trip, dashboard_url, recipients))
         return "sent"
 
     monkeypatch.setattr(main, "deliver_trip_created", fake_delivery)
-    response = client.post("/api/trips/send-confirmation", json={
+    payload = {
+        "trip_id": "cloud-trip-123",
+        "access_key": access_key,
         "title": "Cloud trip",
         "destination": "Rome",
         "countries": ["ITALY"],
@@ -196,17 +206,46 @@ def test_static_confirmation_api_dispatches_parsed_recipients(
         "end_date": "2027-06-02",
         "timezone": "Europe/Rome",
         "timezones": ["Europe/Rome"],
+        "currency": "EUR",
         "recipients": ["  Owner@Example.com "],
-        "dashboard_url": "https://ehudelfer.github.io/TripSync-AI-Travel-Companion/?trip=abc",
-    })
+    }
+    response = client.post("/api/trips/send-confirmation", json=payload)
 
     assert response.status_code == 200
     assert response.json() == {
         "status": "sent",
         "recipients": ["Owner@example.com"],
     }
-    assert calls[0][1].endswith("?trip=abc")
+    assert calls[0][1] == (
+        "https://ehudelfer.github.io/TripSync-AI-Travel-Companion/"
+        f"?trip_id=cloud-trip-123&access={access_key}"
+    )
     assert calls[0][2] == ["Owner@example.com"]
+
+
+def test_static_confirmation_rejects_caller_supplied_dashboard_url(
+    email_app, monkeypatch
+):
+    client, _sessions, _tmp_path = email_app
+    calls = []
+    monkeypatch.setattr(
+        main,
+        "deliver_trip_created",
+        lambda *_args, **_kwargs: calls.append(True),
+    )
+
+    response = client.post("/api/trips/send-confirmation", json={
+        "trip_id": "cloud-trip-123",
+        "access_key": "b2" * 16,
+        "title": "Cloud trip",
+        "start_date": "2027-06-01",
+        "end_date": "2027-06-02",
+        "recipients": ["owner@example.com"],
+        "dashboard_url": "https://attacker.example/phishing",
+    })
+
+    assert response.status_code == 422
+    assert calls == []
 
 
 def test_lookup_handles_no_results_and_malformed_email_inputs(email_app):

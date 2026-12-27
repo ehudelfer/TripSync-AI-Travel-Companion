@@ -34,6 +34,10 @@ class Trip(Base):
     __tablename__ = "trips"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    access_key: Mapped[Optional[str]] = mapped_column(
+        String(64), nullable=True, unique=True, index=True,
+        default=lambda: uuid4().hex
+    )
     title: Mapped[str] = mapped_column(String(200))
     destination: Mapped[str] = mapped_column(String(200))
     countries_json: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")
@@ -267,6 +271,7 @@ def initialize_database(database_engine=engine):
             )
         additions = {
             "trips": {
+                "access_key": "VARCHAR(64) NOT NULL DEFAULT ''",
                 "cities_json": "TEXT NOT NULL DEFAULT '[]'",
                 "timezones_json": "TEXT NOT NULL DEFAULT '[]'",
                 "currency": "VARCHAR(3) NOT NULL DEFAULT 'EUR'",
@@ -313,6 +318,17 @@ def initialize_database(database_engine=engine):
                     connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
                     existing.add(name)
     with database_engine.begin() as connection:
+        trip_access_keys = connection.exec_driver_sql(
+            "SELECT id FROM trips WHERE access_key = '' OR access_key IS NULL"
+        ).fetchall()
+        for (trip_id,) in trip_access_keys:
+            connection.exec_driver_sql(
+                "UPDATE trips SET access_key = ? WHERE id = ?",
+                (uuid4().hex, trip_id),
+            )
+        connection.exec_driver_sql(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_trips_access_key ON trips(access_key)"
+        )
         activity_ids = connection.exec_driver_sql(
             "SELECT id FROM activities WHERE calendar_uid = '' OR calendar_uid IS NULL"
         ).fetchall()
