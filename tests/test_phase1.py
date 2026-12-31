@@ -129,7 +129,15 @@ def test_activity_crud_missing_details_and_closed_drawers(phase1, trip_data):
     assert "unverified demo" in page
     assert ">None<" not in page and 'value="None"' not in page
     assert 'href="tel:"' not in page and 'href="tel:+"' not in page
-    for label in ("Logistics &amp; Stay", "Navigate &amp; Explore", "Contacts", "Expenses"):
+    assert (
+        '<details><summary role="button" aria-label="Manage Logistics &amp; Stay">'
+        '<span>Logistics &amp; Stay</span>'
+    ) in page
+    assert (
+        '<details><summary aria-label="Manage expenses">'
+        '<span>Expenses</span>'
+    ) in page
+    for label in ("Navigate &amp; Explore", "Contacts"):
         assert f"<details><summary>{label}</summary>" in page
     with sessions() as session:
         activity_id = session.scalar(select(Activity.id).where(Activity.title == "Earlier"))

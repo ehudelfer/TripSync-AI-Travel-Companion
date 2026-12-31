@@ -20,6 +20,30 @@
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(asText(value).trim());
   }
 
+  function initializeEditingHints(scope = document) {
+    const key = "tripsync-editing-hints-dismissed-v1";
+    let dismissed = false;
+    try {
+      dismissed = localStorage.getItem(key) === "true";
+    } catch (error) {
+      console.warn("Could not read editing hint preference", error);
+    }
+    scope.querySelectorAll("[data-editing-hint]").forEach((hint) => {
+      hint.hidden = dismissed;
+      if (hint.dataset.hintInitialized === "true") return;
+      hint.dataset.hintInitialized = "true";
+      const dismiss = hint.querySelector("[data-dismiss-editing-hint]");
+      dismiss?.addEventListener("click", () => {
+        hint.hidden = true;
+        try {
+          localStorage.setItem(key, "true");
+        } catch (error) {
+          console.warn("Could not save editing hint preference", error);
+        }
+      });
+    });
+  }
+
   function amountValue(value) {
     const amount = Number(value);
     return Number.isFinite(amount) ? amount : 0;
@@ -148,6 +172,7 @@
     expenseTotalsByCategoryCurrency,
     googleMapsUrl,
     googleRouteUrl,
+    initializeEditingHints,
     navigationLinks,
     normalizeEmail,
     parseEmails,

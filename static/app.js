@@ -24,7 +24,14 @@ async function loadFirebase() {
   return cloudStore;
 }
 
-const { navigationLinks, normalizeEmail, validEmail } = TripSyncHelpers;
+const {
+  initializeEditingHints,
+  navigationLinks,
+  normalizeEmail,
+  validEmail,
+} = TripSyncHelpers;
+
+initializeEditingHints();
 
 function cacheCloudTrips(trips) {
   try {

@@ -8,6 +8,7 @@ const {
   directionsLinks,
   expenseTotalsByCategoryCurrency,
   googleRouteUrl,
+  initializeEditingHints,
   navigationLinks,
   parseEmails,
   totalsByCurrency,
@@ -426,9 +427,14 @@ function renderDashboard(trip) {
       <form class="stack" data-edit-trip-destinations>${tripDestinationFields(trip)}<button type="submit">Save destinations</button></form>
     </details>
     <div class="section-title"><div><p class="eyebrow">THE JOURNEY</p><h2>Day by day</h2></div><span>${trip.days.length} days</span></div>
+    <aside class="editing-hint" data-editing-hint hidden>
+      <div><strong>New here? Edit as you go.</strong><p>Use <b>Edit day</b> in each header, open <b>Logistics &amp; Stay</b> for itinerary items, and open <b>Expenses</b> to add or change costs.</p></div>
+      <button type="button" class="editing-hint-dismiss" data-dismiss-editing-hint aria-label="Dismiss editing tips">×</button>
+    </aside>
     <div class="day-list" data-trip-dashboard>${trip.days.map((day, index) => renderDay(trip, day, index)).join("")}</div>
     ${renderBreakdown(trip, expenses)}
   `;
+  initializeEditingHints(root);
   updateSyncStatus();
   wireDestinationEditor(trip);
   wirePlaceAutocompletes();
@@ -451,16 +457,21 @@ function renderDay(trip, day, index) {
           <h3>${escapeHtml(day.name || day.cities?.map((city) => city.name).join(" → ") || "Add a city")}</h3>
           <p class="route-indicator">${(day.cities || []).map((city) => escapeHtml(city.name)).join(" → ")}${day.cities?.length > 1 ? ` · ${day.cities.length} cities` : ""}</p></div>
         <span class="weather">${escapeHtml(day.weather_summary || "—")}</span>
+        <details class="day-editor">
+          <summary class="day-edit-control" role="button" aria-label="Edit day ${index + 1} details">
+            <span aria-hidden="true">✎</span><span>Edit day</span>
+          </summary>
+          <div class="day-editor-content">${dayForm(trip, day)}</div>
+        </details>
       </div>
       <div class="timeline">${activities.map((activity) => `
         <div class="timeline-item"><time>${escapeHtml(activity.is_timed === false ? "Any time" : activity.time || "Any time")}</time><span class="timeline-dot"></span><strong>${escapeHtml(activity.title)}</strong>
           <span class="item-kind item-${escapeHtml(activity.item_type)}">${escapeHtml(activity.item_type)}</span>${activity.city_tag ? `<span class="city-indicator">${escapeHtml(activity.city_tag)}</span>` : ""}</div>`).join("") || '<p class="muted">Nothing planned yet. Add an activity below.</p>'}
       </div>
       <div class="drawers">
-        <details><summary>Logistics &amp; Stay</summary><div class="drawer-content">
+        <details><summary role="button" aria-label="Manage Logistics &amp; Stay"><span>Logistics &amp; Stay</span><span class="summary-action" aria-hidden="true">Edit / Manage</span></summary><div class="drawer-content">
           ${ITEM_TYPES.map((type) => renderActivityGroup(trip, day, type, activities.filter((item) => item.item_type === type))).join("")}
           <details class="nested"><summary>Add itinerary item</summary>${activityForm(trip, day)}</details>
-          <details class="nested"><summary>Edit day</summary>${dayForm(trip, day)}</details>
         </div></details>
         <details><summary>Navigate &amp; Explore</summary><div class="drawer-content">
           ${day.destination_brief ? `<div><strong>Know Before You Go</strong><p>${escapeHtml(day.destination_brief)}</p></div>` : ""}
@@ -471,9 +482,9 @@ function renderDay(trip, day, index) {
           ${activities.map((activity) => `<p><strong>${escapeHtml(activity.title)}</strong> · ${activity.phone ? `<a href="tel:${escapeHtml(activity.phone.replace(/[^\d+]/g, ""))}">${escapeHtml(activity.phone)}</a>` : "—"}${activity.website ? ` · <a href="${safeUrl(activity.website)}" target="_blank" rel="noopener">Website ↗</a>` : ""}</p>`).join("") || '<p class="muted">No venue contacts yet.</p>'}
           ${(trip.participants || []).map((email) => `<p><a href="mailto:${encodeURIComponent(email).replace("%40", "@")}">${escapeHtml(email)}</a></p>`).join("") || "<p>Participants: —</p>"}
         </div></details>
-        <details><summary>Expenses</summary><div class="drawer-content">
+        <details><summary aria-label="Manage expenses"><span>Expenses</span><span class="summary-action" aria-hidden="true">Add / Edit</span></summary><div class="drawer-content">
           ${dayExpenses.map((expense) => `<div class="detail-item"><strong>${escapeHtml(expense.title)}</strong><p>${escapeHtml(expense.category)} · ${escapeHtml(expense.currency)} ${Number(expense.amount).toFixed(2)} · paid by ${escapeHtml(expense.paid_by || "—")}</p>
-            <details class="nested"><summary>Edit</summary>${expenseForm(trip, day, expense)}<button class="danger" type="button" data-delete-expense="${escapeHtml(expense.id)}">Delete expense</button></details></div>`).join("") || '<p class="muted">No expenses for this day yet.</p>'}
+            <details class="nested"><summary>Edit expense</summary>${expenseForm(trip, day, expense)}<button class="danger" type="button" data-delete-expense="${escapeHtml(expense.id)}">Delete expense</button></details></div>`).join("") || '<p class="muted">No expenses for this day yet.</p>'}
           ${Object.entries(dailyTotals).map(([currency, amount]) => `<p><strong>Daily total: ${escapeHtml(currency)} ${amount.toFixed(2)}</strong></p>`).join("")}
           ${projected.length ? `<p><strong>Projected item total: ${projected.map((item) => Number(item.projected_amount)).reduce((a, b) => a + b, 0).toFixed(2)} ${escapeHtml(projected[0].projected_currency)}</strong></p>` : ""}
           <details class="nested"><summary>Add expense</summary>${expenseForm(trip, day)}</details>
@@ -498,7 +509,7 @@ function renderActivityGroup(trip, day, type, activities) {
       <p>Projected: ${escapeHtml(activity.projected_currency)} ${Number(activity.projected_amount).toFixed(2)}</p>
       <p>Confirmation: ${escapeHtml(activity.confirmation_code || "—")}</p><p>Notes: ${escapeHtml(activity.notes || "—")}</p></div>
       <div class="item-actions"><button class="secondary small icon-button" type="button" data-move-item="${escapeHtml(activity.id)}" data-direction="-1">↑</button><button class="secondary small icon-button" type="button" data-move-item="${escapeHtml(activity.id)}" data-direction="1">↓</button></div>
-      <details class="nested"><summary>Edit</summary>${activityForm(trip, day, activity)}<button class="danger" type="button" data-delete-item="${escapeHtml(activity.id)}">Delete item</button></details></div>`).join("") || `<p class="muted empty-state">No ${escapeHtml(type)} items yet.</p>`}`;
+      <details class="nested"><summary>Edit item</summary>${activityForm(trip, day, activity)}<button class="danger" type="button" data-delete-item="${escapeHtml(activity.id)}">Delete item</button></details></div>`).join("") || `<p class="muted empty-state">No ${escapeHtml(type)} items yet.</p>`}`;
 }
 
 const cloudRouteMaps = new Map();

@@ -99,9 +99,26 @@ def assert_home_controls(page):
 
 def assert_dashboard_controls(page):
     assert_no_horizontal_overflow(page)
+    editing_hint = page.locator("[data-editing-hint]").first
+    assert editing_hint.is_visible()
+    dismiss_hint = page.get_by_role("button", name="Dismiss editing tips")
+    assert dismiss_hint.is_visible()
+    assert dismiss_hint.bounding_box()["height"] >= 44
+
+    edit_day = page.get_by_role("button", name="Edit day 1 details")
+    assert edit_day.is_visible()
+    assert edit_day.bounding_box()["height"] >= 44
+    edit_day.click()
+    assert page.locator(".day-editor[open] .day-editor-content form").first.is_visible()
+    assert page.locator(".day-editor[open] input[name='theme']").first.is_visible()
+
+    logistics = page.get_by_role("button", name="Manage Logistics & Stay").first
+    assert logistics.is_visible()
+    assert logistics.bounding_box()["height"] >= 44
+    assert logistics.locator(".summary-action").inner_text() == "Edit / Manage"
+
     accordion = page.locator(".drawers > details > summary").first
-    assert accordion.is_visible()
-    assert accordion.bounding_box()["height"] >= 44
+    assert accordion.evaluate("(element) => element.getAttribute('aria-label')") == "Manage Logistics & Stay"
     accordion.click()
     add_item = page.get_by_text("Add itinerary item", exact=True).first
     add_item.click()
